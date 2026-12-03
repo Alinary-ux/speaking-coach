@@ -7,6 +7,15 @@ const status = (t) => { $('status').textContent = t; };
 const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
 let asr = null, loadedModel = '', loading = null;
+
+// Breadcrumbs: if Safari kills the page (usually out of memory), the next open shows on which step.
+const STAGES = { load: 'загрузка модели', decode: 'обработка звука', transcribe: 'расшифровка' };
+const crumb = (v) => { try { localStorage.setItem('stage', v); } catch {} };
+try {
+  const last = localStorage.getItem('stage');
+  if (last && STAGES[last]) $('dbg').textContent = `В прошлый раз страница перезапустилась на шаге «${STAGES[last]}». Скорее всего, телефону не хватило памяти: закрой лишние вкладки и попробуй ещё раз.`;
+} catch {}
+try { navigator.storage?.persist?.(); } catch {} // ask Safari to keep the cached model
 let stream = null, rec = null, chunks = [], t0 = 0, tick = null, holding = false;
 
 async function loadModel() {
@@ -14,6 +23,8 @@ async function loadModel() {
   if (asr && loadedModel === name) return asr;
   if (loading) return loading;
   $('load').disabled = true;
+  $('mic').disabled = true;
+  crumb('load');
   const files = {};
   loading = pipeline('automatic-speech-recognition', name, {
     dtype: 'q8',
@@ -28,6 +39,8 @@ async function loadModel() {
     },
   }).then((p) => {
     asr = p; loadedModel = name; loading = null;
+    crumb('');
+    $('mic').disabled = false;
     $('prog').style.width = '100%';
     status('Готово. Нажми зелёную кнопку и говори по-английски, потом нажми ещё раз.');
     $('load').hidden = true;
@@ -140,20 +153,25 @@ async function transcribeWithPrompt(asr, pcm) {
 let lastResult = '';
 async function process(blob) {
   const total = (performance.now() - t0) / 1000;
+  if ($('play').src) URL.revokeObjectURL($('play').src);
   $('play').src = URL.createObjectURL(blob); $('play').hidden = false;
   if (total < 0.6) { status('Слишком коротко, попробуй ещё раз.'); return; }
   try {
     status('Обрабатываю звук…');
+    crumb('decode');
     const pcm = await toPcm16k(blob);
     const a = analyse(pcm);
     $('sDur').textContent = fmt(a.speech);
     $('sPauses').textContent = a.pauses.length ? `${a.pauses.length} (макс ${Math.max(...a.pauses).toFixed(1)} с)` : '0';
     status('Расшифровываю на телефоне…');
     const model = await loadModel();
+    crumb('transcribe');
     const tStart = performance.now();
     const text = $('keepFillers').checked ? await transcribeWithPrompt(model, pcm) : ((await model(pcm, { chunk_length_s: 30, stride_length_s: 5 })).text || '').trim();
     const words = (text.match(/[A-Za-z']+/g) || []).length;
     const fillers = (text.match(/\b(uh+|um+|uhm|erm|hmm+|like|you know)\b/gi) || []).length;
+    crumb('');
+    $('dbg').textContent = '';
     $('text').textContent = text || '(ничего не распознано)';
     $('sWpm').textContent = a.speech > 2 ? Math.round(words / a.speech * 60) : '—';
     $('sFill').textContent = fillers;
@@ -163,6 +181,7 @@ async function process(blob) {
     $('copy').hidden = false;
     analyze(text, { seconds: Math.round(a.speech), wpm: Number($('sWpm').textContent) || 0, pauses: a.pauses.length, longestPause: a.pauses.length ? +Math.max(...a.pauses).toFixed(1) : 0 });
   } catch (err) {
+    crumb('');
     status('Ошибка: ' + err.message);
     $('dbg').textContent = String(err.stack || err);
   }
@@ -170,7 +189,7 @@ async function process(blob) {
 
 $('load').addEventListener('click', () => loadModel().catch(() => {}));
 // Load the model as soon as the page opens; after the first time it comes from the phone's cache.
-status('Готовлю распознавание речи…');
+status('Готовлю распознавание речи… Кнопка станет яркой, когда всё будет готово.');
 loadModel().catch(() => {});
 const mic = $('mic');
 // Tap to start, tap again to stop
