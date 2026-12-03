@@ -1,5 +1,5 @@
 // Talking to our Cloudflare Worker: Groq transcription and Claude Haiku conversation.
-import { server } from './data.js?v=202612032003';
+import { server } from './data.js?v=202612032032';
 
 export class ApiError extends Error {
   constructor(code, status) { super(code); this.code = code; this.status = status; }
@@ -15,11 +15,11 @@ async function call(path, body, type = 'application/json') {
       headers: { 'Content-Type': type, 'X-App-Key': server.key },
       body: type === 'application/json' ? JSON.stringify(body) : body,
     });
-  } catch {
-    throw new ApiError(navigator.onLine ? 'network' : 'offline');
+  } catch (err) {
+    const e = new ApiError(navigator.onLine ? 'network' : 'offline'); e.detail = String(err?.message || '').slice(0, 120); throw e;
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || 'http_' + res.status, res.status);
+  if (!res.ok) { const e = new ApiError(data.error || 'http_' + res.status, res.status); e.detail = [data.status, data.message].filter(Boolean).join(' ').slice(0, 160); throw e; }
   return data;
 }
 
@@ -35,6 +35,6 @@ export function errorText(e) {
     case 'no_server': return 'Укажи адрес сервера и пароль в Профиле';
     case 'rate_limited': return 'Сервер занят, попробуй через минуту';
     case 'no_groq_key': return 'На сервере нет ключа Groq';
-    default: return 'Сервер не ответил';
+    default: return `Сервер не ответил (${[e?.code, e?.detail].filter(Boolean).join(': ') || 'нет связи'})`;
   }
 }
