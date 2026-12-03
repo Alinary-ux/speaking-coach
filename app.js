@@ -163,21 +163,29 @@ async function process(blob) {
     const a = analyse(pcm);
     $('sDur').textContent = fmt(a.speech);
     $('sPauses').textContent = a.pauses.length ? `${a.pauses.length} (макс ${Math.max(...a.pauses).toFixed(1)} с)` : '0';
-    status('Расшифровываю на телефоне…');
-    const model = await loadModel();
-    crumb('transcribe');
     const tStart = performance.now();
-    const text = $('keepFillers').checked ? await transcribeWithPrompt(model, pcm) : ((await model(pcm, { chunk_length_s: 30, stride_length_s: 5 })).text || '').trim();
+    let text = null, engine = '';
+    if (serverReady()) {
+      status('Расшифровываю…');
+      try { text = await transcribeOnServer(blob); engine = 'сервер, Whisper large-v3-turbo'; }
+      catch (err) { $('dbg').textContent = 'Сервер не расшифровал (' + err.message + '), расшифровываю на телефоне.'; }
+    }
+    if (text == null) {
+      status('Расшифровываю на телефоне…');
+      const model = await loadModel();
+      crumb('transcribe');
+      text = $('keepFillers').checked ? await transcribeWithPrompt(model, pcm) : ((await model(pcm, { chunk_length_s: 30, stride_length_s: 5 })).text || '').trim();
+      engine = 'телефон, ' + loadedModel.split('/')[1];
+    }
     const words = (text.match(/[A-Za-z']+/g) || []).length;
     const fillers = (text.match(/\b(uh+|um+|uhm|erm|hmm+|like|you know)\b/gi) || []).length;
     crumb('');
-    $('dbg').textContent = '';
     $('text').textContent = text || '(ничего не распознано)';
     $('sWpm').textContent = a.speech > 2 ? Math.round(words / a.speech * 60) : '—';
     $('sFill').textContent = fillers;
     const secs = ((performance.now() - tStart) / 1000).toFixed(1);
-    status(`Готово. Расшифровка заняла ${secs} с (${loadedModel.split('/')[1]}).`);
-    lastResult = `Длительность: ${fmt(a.speech)} (запись ${fmt(total)})\nТемп: ${$('sWpm').textContent} слов/мин\nПаузы >1 с: ${$('sPauses').textContent}\nПаразиты: ${fillers}\nРасшифровка заняла: ${secs} с, модель ${loadedModel}, подсказка um/uh: ${$('keepFillers').checked ? 'да' : 'нет'}\nТекст: ${text}\nУстройство: ${navigator.userAgent}`;
+    status(`Готово. Расшифровка заняла ${secs} с (${engine}).`);
+    lastResult = `Длительность: ${fmt(a.speech)} (запись ${fmt(total)})\nТемп: ${$('sWpm').textContent} слов/мин\nПаузы >1 с: ${$('sPauses').textContent}\nПаразиты: ${fillers}\nРасшифровка заняла: ${secs} с, ${engine}, подсказка um/uh: ${$('keepFillers').checked ? 'да' : 'нет'}\nТекст: ${text}\nУстройство: ${navigator.userAgent}`;
     $('copy').hidden = false;
     analyze(text, { seconds: Math.round(a.speech), wpm: Number($('sWpm').textContent) || 0, pauses: a.pauses.length, longestPause: a.pauses.length ? +Math.max(...a.pauses).toFixed(1) : 0 });
   } catch (err) {
@@ -188,9 +196,6 @@ async function process(blob) {
 }
 
 $('load').addEventListener('click', () => loadModel().catch(() => {}));
-// Load the model as soon as the page opens; after the first time it comes from the phone's cache.
-status('Готовлю распознавание речи… Кнопка станет яркой, когда всё будет готово.');
-loadModel().catch(() => {});
 const mic = $('mic');
 // Tap to start, tap again to stop
 mic.addEventListener('click', (e) => { if (holding) stop(); else start(e); });
@@ -205,6 +210,22 @@ const store = {
   get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
 };
+function serverUrl() {
+  let url = store.get('apiUrl');
+  if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
+  return url;
+}
+function serverReady() { return !!(serverUrl() && store.get('apiKey')); }
+async function transcribeOnServer(blob) {
+  const res = await fetch(serverUrl() + '/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': blob.type || 'audio/mp4', 'X-App-Key': store.get('apiKey') },
+    body: blob,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+  return data.text || '';
+}
 $('apiUrl').value = store.get('apiUrl');
 $('apiKey').value = store.get('apiKey');
 if (!store.get('apiUrl')) $('settings').open = true;
@@ -266,4 +287,14 @@ function render(a) {
   }
   lv.append(grid);
   section('Следующий вопрос').append(el('div', a.next_question));
+}
+
+// With a server we transcribe there (fast, no 80 MB model on the phone).
+// Without one, load the on-phone model as soon as the page opens.
+if (serverReady()) {
+  $('mic').disabled = false;
+  status('Нажми зелёную кнопку и говори по-английски, потом нажми ещё раз.');
+} else {
+  status('Готовлю распознавание речи… Кнопка станет яркой, когда всё будет готово.');
+  loadModel().catch(() => {});
 }

@@ -75,6 +75,33 @@ function json(body, status, headers) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 }
 
+// Speech to text with Whisper large-v3-turbo on Groq. The app sends the raw recording.
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+const FILLER_PROMPT = 'Umm, let me think, like, hmm... Okay, uh, here is what I am, um, thinking.';
+async function transcribe(request, env, headers) {
+  if (!env.GROQ_API_KEY) return json({ error: 'no_groq_key' }, 501, headers);
+  const type = request.headers.get('Content-Type') || 'audio/mp4';
+  const audio = await request.arrayBuffer();
+  if (!audio.byteLength) return json({ error: 'empty_audio' }, 400, headers);
+  if (audio.byteLength > MAX_AUDIO_BYTES) return json({ error: 'audio_too_large' }, 413, headers);
+  const ext = type.includes('webm') ? 'webm' : type.includes('wav') ? 'wav' : 'm4a';
+  const form = new FormData();
+  form.append('file', new Blob([audio], { type }), 'speech.' + ext);
+  form.append('model', 'whisper-large-v3-turbo');
+  form.append('language', 'en');
+  form.append('prompt', FILLER_PROMPT);
+  form.append('response_format', 'json');
+  form.append('temperature', '0');
+  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + env.GROQ_API_KEY },
+    body: form,
+  });
+  if (!res.ok) return json({ error: 'groq_error', status: res.status, message: (await res.text()).slice(0, 300) }, 502, headers);
+  const data = await res.json();
+  return json({ text: String(data.text || '').trim() }, 200, headers);
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
@@ -82,8 +109,9 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
 
     const url = new URL(request.url);
-    if (request.method !== 'POST' || url.pathname !== '/analyze') return json({ error: 'not_found' }, 404, headers);
+    if (request.method !== 'POST' || !['/analyze', '/transcribe'].includes(url.pathname)) return json({ error: 'not_found' }, 404, headers);
     if (!env.APP_KEY || request.headers.get('X-App-Key') !== env.APP_KEY) return json({ error: 'unauthorized' }, 401, headers);
+    if (url.pathname === '/transcribe') return transcribe(request, env, headers);
 
     let body;
     try { body = await request.json(); } catch { return json({ error: 'bad_json' }, 400, headers); }
