@@ -1,0 +1,157 @@
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+
+env.allowLocalModels = false; // models come from the Hugging Face hub and are cached by the browser
+
+const $ = (id) => document.getElementById(id);
+const status = (t) => { $('status').textContent = t; };
+const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+let asr = null, loadedModel = '', loading = null;
+let stream = null, rec = null, chunks = [], t0 = 0, tick = null, holding = false;
+
+async function loadModel() {
+  const name = $('model').value;
+  if (asr && loadedModel === name) return asr;
+  if (loading) return loading;
+  $('load').disabled = true;
+  const files = {};
+  loading = pipeline('automatic-speech-recognition', name, {
+    dtype: 'q8',
+    device: 'wasm',
+    progress_callback: (p) => {
+      if (p.status === 'progress' && p.total) {
+        files[p.file] = [p.loaded, p.total];
+        const [l, t] = Object.values(files).reduce((a, [x, y]) => [a[0] + x, a[1] + y], [0, 0]);
+        $('prog').style.width = (100 * l / t).toFixed(0) + '%';
+        status(`Загружаю модель: ${(l / 1e6).toFixed(0)} из ${(t / 1e6).toFixed(0)} МБ`);
+      }
+    },
+  }).then((p) => {
+    asr = p; loadedModel = name; loading = null;
+    $('prog').style.width = '100%';
+    status('Модель готова. Зажми зелёную кнопку и говори по-английски.');
+    $('load').disabled = false;
+    return p;
+  }).catch((e) => {
+    loading = null; $('load').disabled = false;
+    status('Не удалось загрузить модель: ' + e.message);
+    throw e;
+  });
+  return loading;
+}
+
+async function ensureMic() {
+  if (stream && stream.active) return stream;
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  return stream;
+}
+
+async function start(e) {
+  e.preventDefault();
+  if (holding) return;
+  holding = true;
+  $('mic').classList.add('on');
+  try {
+    await ensureMic();
+  } catch (err) {
+    holding = false; $('mic').classList.remove('on');
+    status('Нет доступа к микрофону: ' + err.message);
+    return;
+  }
+  if (!holding) return; // released while the permission prompt was open
+  chunks = [];
+  const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+  rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  rec.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
+  rec.onstop = () => process(new Blob(chunks, { type: rec.mimeType || type }));
+  rec.start(250);
+  t0 = performance.now();
+  tick = setInterval(() => { $('timer').textContent = fmt((performance.now() - t0) / 1000); }, 200);
+  status('Слушаю… отпусти кнопку, когда закончишь.');
+}
+
+function stop() {
+  if (!holding) return;
+  holding = false;
+  $('mic').classList.remove('on');
+  clearInterval(tick);
+  if (rec && rec.state !== 'inactive') rec.stop();
+}
+
+// Decode to 16 kHz mono Float32Array (what Whisper expects)
+async function toPcm16k(blob) {
+  const buf = await blob.arrayBuffer();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const decoded = await ctx.decodeAudioData(buf);
+  ctx.close();
+  const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+  const src = off.createBufferSource();
+  src.buffer = decoded; src.connect(off.destination); src.start();
+  const out = await off.startRendering();
+  return out.getChannelData(0);
+}
+
+// Speech/pause analysis from audio energy, independent of the transcript
+function analyse(pcm) {
+  const frame = 320; // 20 ms at 16 kHz
+  const rms = [];
+  for (let i = 0; i + frame <= pcm.length; i += frame) {
+    let s = 0; for (let j = i; j < i + frame; j++) s += pcm[j] * pcm[j];
+    rms.push(Math.sqrt(s / frame));
+  }
+  const sorted = [...rms].sort((a, b) => a - b);
+  const noise = sorted[Math.floor(sorted.length * 0.1)] || 0;
+  const loud = sorted[Math.floor(sorted.length * 0.9)] || 0;
+  const thr = noise + (loud - noise) * 0.15;
+  const voiced = rms.map((v) => v > thr);
+  const first = voiced.indexOf(true), last = voiced.lastIndexOf(true);
+  if (first < 0) return { speech: 0, pauses: [] };
+  const pauses = []; let run = 0;
+  for (let i = first; i <= last; i++) {
+    if (!voiced[i]) run++;
+    else { if (run * 0.02 >= 1) pauses.push(run * 0.02); run = 0; }
+  }
+  return { speech: (last - first + 1) * 0.02, pauses };
+}
+
+let lastResult = '';
+async function process(blob) {
+  const total = (performance.now() - t0) / 1000;
+  $('play').src = URL.createObjectURL(blob); $('play').hidden = false;
+  if (total < 0.6) { status('Слишком коротко, зажми и подержи.'); return; }
+  try {
+    status('Обрабатываю звук…');
+    const pcm = await toPcm16k(blob);
+    const a = analyse(pcm);
+    $('sDur').textContent = fmt(a.speech);
+    $('sPauses').textContent = a.pauses.length ? `${a.pauses.length} (макс ${Math.max(...a.pauses).toFixed(1)} с)` : '0';
+    status('Расшифровываю на телефоне…');
+    const model = await loadModel();
+    const tStart = performance.now();
+    const out = await model(pcm, { chunk_length_s: 30, stride_length_s: 5, language: undefined });
+    const text = (out.text || '').trim();
+    const words = (text.match(/[A-Za-z']+/g) || []).length;
+    const fillers = (text.match(/\b(uh+|um+|uhm|erm|hmm+|like|you know)\b/gi) || []).length;
+    $('text').textContent = text || '(ничего не распознано)';
+    $('sWpm').textContent = a.speech > 2 ? Math.round(words / a.speech * 60) : '—';
+    $('sFill').textContent = fillers;
+    const secs = ((performance.now() - tStart) / 1000).toFixed(1);
+    status(`Готово. Расшифровка заняла ${secs} с (${loadedModel.split('/')[1]}).`);
+    lastResult = `Длительность: ${fmt(a.speech)} (запись ${fmt(total)})\nТемп: ${$('sWpm').textContent} слов/мин\nПаузы >1 с: ${$('sPauses').textContent}\nПаразиты: ${fillers}\nРасшифровка заняла: ${secs} с, модель ${loadedModel}\nТекст: ${text}\nУстройство: ${navigator.userAgent}`;
+    $('copy').hidden = false;
+  } catch (err) {
+    status('Ошибка: ' + err.message);
+    $('dbg').textContent = String(err.stack || err);
+  }
+}
+
+$('load').addEventListener('click', () => loadModel().catch(() => {}));
+$('model').addEventListener('change', () => { asr = null; loadedModel = ''; $('prog').style.width = '0'; status('Нажми «Загрузить модель».'); });
+const mic = $('mic');
+mic.addEventListener('pointerdown', start);
+['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => mic.addEventListener(t, stop));
+mic.addEventListener('contextmenu', (e) => e.preventDefault());
+$('copy').addEventListener('click', async (e) => {
+  try { await navigator.clipboard.writeText(lastResult); e.target.textContent = 'Скопировано'; }
+  catch { e.target.textContent = 'Не получилось скопировать'; }
+});
