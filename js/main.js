@@ -786,8 +786,26 @@ function profileScreen() {
       toggle('Стресс-тест', 'Собеседник торопит, перебивает и давит', prof.stress, (v) => { prof.stress = v; D.save(); }),
       toggle('Озвучка', 'Читать реплики собеседника', prof.tts, (v) => { prof.tts = v; D.save(); if (!v) R.stopSpeaking(); }))),
     group('Приложение', h('section', { class: 'board list' },
+      cell({ title: 'Тема', value: THEMES[currentTheme()], onClick: themeSheet }),
       cell({ title: 'Сервер', sub: D.server.url.replace(/^https:\/\//, ''), onClick: () => go('/settings') }))));
   return screen({ nav: navBar({ title: 'Профиль' }), body, tab: 'profile' });
+}
+
+// Light / dark / follow the phone. Kept outside the main data so index.html can apply it before first paint.
+const THEMES = { system: 'Как на телефоне', light: 'Светлая', dark: 'Тёмная' };
+function currentTheme() { try { return localStorage.getItem('theme') || 'system'; } catch { return 'system'; } }
+function applyTheme(t) {
+  try { if (t === 'system') localStorage.removeItem('theme'); else localStorage.setItem('theme', t); } catch {}
+  if (t === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+}
+function themeSheet() {
+  const cur = currentTheme();
+  sheet({
+    title: 'Тема',
+    content: (close) => h('div', { class: 'board list' }, Object.entries(THEMES).map(([k, label]) =>
+      h('button', { class: 'option', role: 'menuitemradio', 'aria-checked': k === cur ? 'true' : 'false', onclick: () => { applyTheme(k); close(); render(); } }, label, k === cur ? icon('check', 'check') : null))),
+  });
 }
 
 function goalSheet() {
