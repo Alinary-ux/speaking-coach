@@ -53,14 +53,13 @@ details input{width:100%;font:16px inherit;min-height:44px;padding:0 10px;border
   <p>Запись и расшифровка прямо на телефоне (Whisper): длительность, темп и паузы. На сервер уходит только текст для разбора.</p>
 
   <div class="row">
-    <select id="model" aria-label="Модель">
-      <option value="Xenova/whisper-tiny.en">Whisper tiny (≈40 МБ, быстрее)</option>
-      <option value="Xenova/whisper-base.en">Whisper base (≈80 МБ, точнее)</option>
+    <select id="model" aria-label="Модель" hidden>
+      <option value="Xenova/whisper-base.en" selected>Whisper base (≈80 МБ)</option>
     </select>
     <button class="s" id="load">Загрузить модель</button>
   </div>
   <label style="display:flex;gap:8px;align-items:center;margin:0 0 10px"><input type="checkbox" id="keepFillers" checked style="width:20px;height:20px"> Сохранять «um / uh» (подсказка модели)</label>
-  <div id="status">Модель ещё не загружена. Загрузи один раз, дальше она хранится в телефоне.</div>
+  <div id="status">Модель Whisper base (≈80 МБ) ещё не загружена. Загрузи один раз, дальше она хранится в телефоне.</div>
   <div class="bar"><i id="prog"></i></div>
 
   <button id="mic" aria-label="Нажми, чтобы начать или закончить запись">
