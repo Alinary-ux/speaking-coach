@@ -1,13 +1,13 @@
 // English Speaking Coach: screens from Figma "Экраны MVP 3 · тихий стиль".
 // Screen numbers in comments match "4 Дизайн/Макеты-v3-для-разработки.md".
-import * as D from './data.js?v=202612032000';
-import * as API from './api.js?v=202612032000';
-import * as R from './recorder.js?v=202612032000';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032000';
+import * as D from './data.js?v=202612032003';
+import * as API from './api.js?v=202612032003';
+import * as R from './recorder.js?v=202612032003';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032003';
 import {
   h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
-} from './ui.js?v=202612032000';
+} from './ui.js?v=202612032003';
 
 const app = document.getElementById('app');
 const go = (path) => { if (location.hash !== '#' + path) location.hash = path; else render(); };
@@ -787,7 +787,7 @@ function profileScreen() {
       toggle('Озвучка', 'Читать реплики собеседника', prof.tts, (v) => { prof.tts = v; D.save(); if (!v) R.stopSpeaking(); }))),
     group('Приложение', h('section', { class: 'board list' },
       cell({ title: 'Тема', value: THEMES[currentTheme()], onClick: themeSheet }),
-      cell({ title: 'Сервер', sub: D.server.url.replace(/^https:\/\//, ''), onClick: () => go('/settings') }))));
+      cell({ title: 'Сервер', value: D.server.ready ? 'Подключён' : 'Не настроен', onClick: () => go('/settings') }))));
   return screen({ nav: navBar({ title: 'Профиль' }), body, tab: 'profile' });
 }
 
