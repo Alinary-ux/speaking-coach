@@ -23,18 +23,18 @@ async function loadModel() {
         files[p.file] = [p.loaded, p.total];
         const [l, t] = Object.values(files).reduce((a, [x, y]) => [a[0] + x, a[1] + y], [0, 0]);
         $('prog').style.width = (100 * l / t).toFixed(0) + '%';
-        status(`Загружаю модель: ${(l / 1e6).toFixed(0)} из ${(t / 1e6).toFixed(0)} МБ`);
+        status(`Готовлю распознавание речи: ${(l / 1e6).toFixed(0)} из ${(t / 1e6).toFixed(0)} МБ`);
       }
     },
   }).then((p) => {
     asr = p; loadedModel = name; loading = null;
     $('prog').style.width = '100%';
-    status('Модель готова. Нажми зелёную кнопку и говори по-английски, потом нажми ещё раз.');
-    $('load').disabled = false;
+    status('Готово. Нажми зелёную кнопку и говори по-английски, потом нажми ещё раз.');
+    $('load').hidden = true;
     return p;
   }).catch((e) => {
-    loading = null; $('load').disabled = false;
-    status('Не удалось загрузить модель: ' + e.message);
+    loading = null; $('load').disabled = false; $('load').hidden = false;
+    status('Не удалось загрузить модель: ' + e.message + '. Нажми «Загрузить модель», чтобы попробовать ещё раз.');
     throw e;
   });
   return loading;
@@ -169,7 +169,9 @@ async function process(blob) {
 }
 
 $('load').addEventListener('click', () => loadModel().catch(() => {}));
-$('model').addEventListener('change', () => { asr = null; loadedModel = ''; $('prog').style.width = '0'; status('Нажми «Загрузить модель».'); });
+// Load the model as soon as the page opens; after the first time it comes from the phone's cache.
+status('Готовлю распознавание речи…');
+loadModel().catch(() => {});
 const mic = $('mic');
 // Tap to start, tap again to stop
 mic.addEventListener('click', (e) => { if (holding) stop(); else start(e); });
