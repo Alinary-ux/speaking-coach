@@ -19,7 +19,7 @@ const percent = (n) => (n == null ? '—' : `${n}%`);
 
 // ---------- Router ----------
 const routes = [
-  [/^\/chat\/?$/, () => (D.activeSession() ? conversation(D.activeSession().id) : newChat())],
+  [/^\/chat\/?$/, () => newChat()],
   [/^\/chat\/new$/, () => newChat()],
   [/^\/chat\/situations$/, () => situations()],
   [/^\/chat\/text$/, () => materialText(false)],
@@ -845,5 +845,7 @@ function settingsScreen() {
 
 // ---------- Start ----------
 document.addEventListener('visibilitychange', () => { if (document.hidden && !R.recording()) R.release(); });
+// Opening the app always starts on the chat screen; an unfinished conversation is one tap away there.
+if (/^#\/(c|s)\//.test(location.hash) || !location.hash) history.replaceState(null, '', '#/chat');
 render();
 flushQueue();
