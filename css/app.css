@@ -204,3 +204,4 @@ textarea.field { min-height: 160px; resize: vertical; }
 .composer-host, .snack-host { display: flex; flex-direction: column; gap: var(--space-200); }
 .snack-host:empty { display: none; }
 body > .snackbar { position: fixed; left: var(--space-350); right: var(--space-350); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 40; max-width: calc(var(--size-screen-max) - 32px); margin: 0 auto; }
+.legend .topic-title { margin-bottom: var(--space-50); }

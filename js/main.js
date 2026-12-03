@@ -1,13 +1,13 @@
 // English Speaking Coach: screens from Figma "Экраны MVP 3 · тихий стиль".
 // Screen numbers in comments match "4 Дизайн/Макеты-v3-для-разработки.md".
-import * as D from './data.js?v=202612032040';
-import * as API from './api.js?v=202612032040';
-import * as R from './recorder.js?v=202612032040';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032040';
+import * as D from './data.js?v=202612032041';
+import * as API from './api.js?v=202612032041';
+import * as R from './recorder.js?v=202612032041';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032041';
 import {
   h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
-} from './ui.js?v=202612032040';
+} from './ui.js?v=202612032041';
 
 const app = document.getElementById('app');
 const go = (path) => { if (location.hash !== '#' + path) location.hash = path; else render(); };
@@ -294,8 +294,8 @@ function chatItems(s, readOnly) {
   for (const m of s.messages) {
     if (m.who === 'material') out.push(materialCard({ kind: m.kind, id: m.materialId }));
     else if (m.who === 'them') out.push(m.pending ? h('div', { class: 'msg msg-in msg-skeleton' }, skeleton(2)) : message({ side: 'in', meta: persona, children: m.text }));
-    else if (m.who === 'legend') out.push(message({ side: 'in', cls: 'msg-hint msg-legend', meta: 'Ситуация', children: m.text }));
-    else if (m.who === 'hint') out.push(message({ side: 'in', cls: 'msg-hint', meta: 'Подсказка · вне роли', children: m.text }));
+    else if (m.who === 'legend') out.push(h('section', { class: 'board legend' }, h('h2', { class: 'topic-title' }, 'Ситуация'), h('div', { class: 'msg-text' }, m.text)));
+    else if (m.who === 'hint') out.push(message({ side: 'in', meta: 'Подсказка · вне роли', children: m.text }));
     else if (m.who === 'coach') out.push(message({ side: 'in', cls: 'msg-hint', meta: 'Коуч · вне роли', children: m.text }));
     else if (m.who === 'me') {
       const meta = `Ты · ${m.retell ? 'ещё раз · ' : ''}${dur(m.dur || 0)}`;
@@ -493,10 +493,10 @@ async function getHint(s) {
   try {
     const out = await API.turn(await turnBody(s, 'hint'));
     const lines = [];
-    if (out.tell?.length) lines.push('Можно рассказать: ' + out.tell.join('; '));
+    if (out.tell?.length) lines.push('Можно рассказать:\n' + out.tell.map((t) => '• ' + t).join('\n'));
     if (out.ask?.length) lines.push('Можно спросить у него: ' + out.ask.join('; '));
-    if (out.start) lines.push(`Начни так: “${out.start}”`);
-    wait.text = lines.join('\n') || out.hint || '…'; D.save(); paintChat();
+    if (out.start) lines.push(`Начни так: «${out.start}»`);
+    wait.text = lines.join('\n\n') || out.hint || '…'; D.save(); paintChat();
   } catch (e) {
     s.messages = s.messages.filter((x) => x !== wait); D.save();
     if (conv) { conv.hintUsed = false; paintComposer(); }
