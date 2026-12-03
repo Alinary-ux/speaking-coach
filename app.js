@@ -114,6 +114,29 @@ function analyse(pcm) {
   return { speech: (last - first + 1) * 0.02, pauses };
 }
 
+
+// Whisper tends to drop "um/uh". A prompt full of fillers nudges it to keep them
+// (the trick from OpenAI's Whisper prompting guide). We call the model directly
+// so the prompt text is not part of the output.
+const FILLER_PROMPT = 'Umm, let me think, like, hmm... Okay, uh, here is what I am, um, thinking.';
+async function transcribeWithPrompt(asr, pcm) {
+  const tok = asr.tokenizer;
+  const ids = (t) => tok.convert_tokens_to_ids(t);
+  const prompt = tok.encode(' ' + FILLER_PROMPT, { add_special_tokens: false });
+  const init = [ids('<|startofprev|>'), ...prompt, ids('<|startoftranscript|>'), ids('<|notimestamps|>')];
+  const win = 16000 * 28; // under Whisper's 30 s window
+  const parts = [];
+  for (let off = 0; off < pcm.length; off += win) {
+    const slice = pcm.subarray(off, off + win);
+    if (slice.length < 16000 * 0.3) break;
+    const { input_features } = await asr.processor(slice);
+    const out = await asr.model.generate({ inputs: input_features, decoder_input_ids: init, max_new_tokens: 200 });
+    const seq = (out.sequences ?? out).tolist()[0].slice(init.length);
+    parts.push(tok.decode(seq, { skip_special_tokens: true }).trim());
+  }
+  return parts.join(' ').trim();
+}
+
 let lastResult = '';
 async function process(blob) {
   const total = (performance.now() - t0) / 1000;
@@ -128,8 +151,7 @@ async function process(blob) {
     status('Расшифровываю на телефоне…');
     const model = await loadModel();
     const tStart = performance.now();
-    const out = await model(pcm, { chunk_length_s: 30, stride_length_s: 5, language: undefined });
-    const text = (out.text || '').trim();
+    const text = $('keepFillers').checked ? await transcribeWithPrompt(model, pcm) : ((await model(pcm, { chunk_length_s: 30, stride_length_s: 5 })).text || '').trim();
     const words = (text.match(/[A-Za-z']+/g) || []).length;
     const fillers = (text.match(/\b(uh+|um+|uhm|erm|hmm+|like|you know)\b/gi) || []).length;
     $('text').textContent = text || '(ничего не распознано)';
@@ -137,7 +159,7 @@ async function process(blob) {
     $('sFill').textContent = fillers;
     const secs = ((performance.now() - tStart) / 1000).toFixed(1);
     status(`Готово. Расшифровка заняла ${secs} с (${loadedModel.split('/')[1]}).`);
-    lastResult = `Длительность: ${fmt(a.speech)} (запись ${fmt(total)})\nТемп: ${$('sWpm').textContent} слов/мин\nПаузы >1 с: ${$('sPauses').textContent}\nПаразиты: ${fillers}\nРасшифровка заняла: ${secs} с, модель ${loadedModel}\nТекст: ${text}\nУстройство: ${navigator.userAgent}`;
+    lastResult = `Длительность: ${fmt(a.speech)} (запись ${fmt(total)})\nТемп: ${$('sWpm').textContent} слов/мин\nПаузы >1 с: ${$('sPauses').textContent}\nПаразиты: ${fillers}\nРасшифровка заняла: ${secs} с, модель ${loadedModel}, подсказка um/uh: ${$('keepFillers').checked ? 'да' : 'нет'}\nТекст: ${text}\nУстройство: ${navigator.userAgent}`;
     $('copy').hidden = false;
   } catch (err) {
     status('Ошибка: ' + err.message);
