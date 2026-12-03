@@ -239,6 +239,7 @@ async function analyze(transcript, metrics) {
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     render(data.analysis);
     lastResult += '\nРазбор: ' + JSON.stringify(data.analysis);
+    saveLast(data.analysis);
   } catch (err) {
     box.replaceChildren();
     section('Разбор не получился').append(el('div', err.message, 'why'));
@@ -267,3 +268,22 @@ function render(a) {
   lv.append(grid);
   section('Следующий вопрос').append(el('div', a.next_question));
 }
+
+// Keep the last answer on the phone, so it survives Safari reloading the page.
+const STAT_IDS = ['sDur', 'sWpm', 'sPauses', 'sFill'];
+function saveLast(analysis) {
+  const stats = Object.fromEntries(STAT_IDS.map((id) => [id, $(id).textContent]));
+  store.set('last', JSON.stringify({ text: $('text').textContent, stats, analysis, lastResult, at: Date.now() }));
+}
+try {
+  const last = JSON.parse(store.get('last') || 'null');
+  if (last && last.analysis) {
+    $('text').textContent = last.text;
+    for (const id of STAT_IDS) if (last.stats?.[id]) $(id).textContent = last.stats[id];
+    render(last.analysis);
+    lastResult = last.lastResult || '';
+    $('copy').hidden = !lastResult;
+    const t = new Date(last.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    $('analysis').prepend(el('small', 'Последний разбор, ' + t));
+  }
+} catch {}
