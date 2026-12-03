@@ -1,0 +1,13 @@
+{
+  // Cloudflare Worker that keeps the Anthropic API key off the public site.
+  // Secrets (set in the Cloudflare dashboard, never in this file):
+  //   ANTHROPIC_API_KEY  - key from console.anthropic.com
+  //   APP_KEY            - any long passphrase; the app sends it with every request
+  "name": "speaking-coach-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "ALLOWED_ORIGIN": "https://alinary-ux.github.io"
+  }
+}

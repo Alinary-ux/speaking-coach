@@ -161,6 +161,7 @@ async function process(blob) {
     status(`Готово. Расшифровка заняла ${secs} с (${loadedModel.split('/')[1]}).`);
     lastResult = `Длительность: ${fmt(a.speech)} (запись ${fmt(total)})\nТемп: ${$('sWpm').textContent} слов/мин\nПаузы >1 с: ${$('sPauses').textContent}\nПаразиты: ${fillers}\nРасшифровка заняла: ${secs} с, модель ${loadedModel}, подсказка um/uh: ${$('keepFillers').checked ? 'да' : 'нет'}\nТекст: ${text}\nУстройство: ${navigator.userAgent}`;
     $('copy').hidden = false;
+    analyze(text, { seconds: Math.round(a.speech), wpm: Number($('sWpm').textContent) || 0, pauses: a.pauses.length, longestPause: a.pauses.length ? +Math.max(...a.pauses).toFixed(1) : 0 });
   } catch (err) {
     status('Ошибка: ' + err.message);
     $('dbg').textContent = String(err.stack || err);
@@ -177,3 +178,67 @@ $('copy').addEventListener('click', async (e) => {
   try { await navigator.clipboard.writeText(lastResult); e.target.textContent = 'Скопировано'; }
   catch { e.target.textContent = 'Не получилось скопировать'; }
 });
+
+// ---------- Analysis via our Cloudflare Worker (Claude Haiku) ----------
+const store = {
+  get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+};
+$('apiUrl').value = store.get('apiUrl');
+$('apiKey').value = store.get('apiKey');
+if (!store.get('apiUrl')) $('settings').open = true;
+$('saveSettings').addEventListener('click', (e) => {
+  store.set('apiUrl', $('apiUrl').value.trim().replace(/\/+$/, ''));
+  store.set('apiKey', $('apiKey').value.trim());
+  e.target.textContent = 'Сохранено';
+  setTimeout(() => { e.target.textContent = 'Сохранить'; }, 1500);
+});
+
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
+function section(title) { const s = el('section'); s.append(el('h3', title)); $('analysis').append(s); return s; }
+
+async function analyze(transcript, metrics) {
+  const box = $('analysis');
+  box.replaceChildren();
+  const url = store.get('apiUrl'), key = store.get('apiKey');
+  if (!url || !key || !transcript) return;
+  const wait = section('Разбор');
+  wait.append(el('div', 'Claude разбирает ответ…', 'why'));
+  try {
+    const res = await fetch(url + '/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-App-Key': key },
+      body: JSON.stringify({ transcript, metrics }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    render(data.analysis);
+    lastResult += '\nРазбор: ' + JSON.stringify(data.analysis);
+  } catch (err) {
+    box.replaceChildren();
+    section('Разбор не получился').append(el('div', err.message, 'why'));
+  }
+}
+
+function render(a) {
+  $('analysis').replaceChildren();
+  const fixes = section(a.corrections.length ? 'Правки' : 'Ошибок не нашла 👏');
+  for (const c of a.corrections) {
+    const line = el('div');
+    line.append(el('del', c.original), document.createTextNode(' → '), el('ins', c.fixed));
+    fixes.append(line, el('div', c.why, 'why'));
+  }
+  section('Как лучше').append(el('div', a.better));
+  section('Как сказал бы носитель').append(el('div', a.native));
+  if (a.phrases.length) {
+    const p = section('Фразы в копилку');
+    for (const f of a.phrases) p.append(el('div', `${f.en} ; ${f.ru}`));
+  }
+  const lv = section('Уровень');
+  const grid = el('div', null, 'lv');
+  for (const [k, name] of [['grammar', 'грамматика'], ['vocabulary', 'лексика'], ['fluency', 'беглость'], ['coherence', 'связность']]) {
+    const c = el('div'); c.append(el('strong', a.levels[k]), el('span', name)); grid.append(c);
+  }
+  lv.append(grid);
+  section('Следующий вопрос').append(el('div', a.next_question));
+}

@@ -34,12 +34,23 @@ button.s{font:600 15px inherit;min-height:44px;padding:0 16px;border-radius:10px
 select{font:15px inherit;min-height:44px;padding:0 10px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
 audio{width:100%;margin-top:10px}
 small{color:var(--mut);font-size:13px}
+#analysis{margin-top:14px;display:grid;gap:10px}
+#analysis section{background:var(--card);border-radius:12px;padding:12px}
+#analysis h3{margin:0 0 6px;font-size:15px}
+#analysis del{color:#e4002b;text-decoration-thickness:2px}
+#analysis ins{color:var(--acc);text-decoration:none;font-weight:600}
+#analysis .why{color:var(--mut);font-size:14px;margin:2px 0 8px}
+#analysis .lv{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center}
+#analysis .lv strong{display:block;font-size:20px}
+#analysis .lv span{font-size:12px;color:var(--mut)}
+details{margin-top:18px}
+details input{width:100%;font:16px inherit;min-height:44px;padding:0 10px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);margin:4px 0 10px}
 </style>
 </head>
 <body>
 <main>
   <h1>Нажми и говори</h1>
-  <p>Прототип: запись, расшифровка на телефоне (Whisper), длительность, темп и паузы. Ничего не уходит на сервер.</p>
+  <p>Запись и расшифровка прямо на телефоне (Whisper): длительность, темп и паузы. На сервер уходит только текст для разбора.</p>
 
   <div class="row">
     <select id="model" aria-label="Модель">
@@ -64,8 +75,15 @@ small{color:var(--mut);font-size:13px}
     <div><strong id="sFill">—</strong><span>uh / um / like</span></div>
   </div>
   <div id="text">Здесь появится расшифровка.</div>
+  <div id="analysis"></div>
   <audio id="play" controls hidden></audio>
   <div class="row"><button class="s" id="copy" hidden>Скопировать результат</button></div>
+  <details id="settings">
+    <summary>Настройки разбора</summary>
+    <label>Адрес сервера (Cloudflare Worker)<input id="apiUrl" placeholder="https://speaking-coach-api….workers.dev" autocomplete="off"></label>
+    <label>Пароль приложения<input id="apiKey" type="password" autocomplete="off"></label>
+    <button class="s" id="saveSettings">Сохранить</button>
+  </details>
   <small id="dbg"></small>
 </main>
 <script type="module" src="app.js"></script>
