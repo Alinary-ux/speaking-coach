@@ -188,7 +188,10 @@ $('apiUrl').value = store.get('apiUrl');
 $('apiKey').value = store.get('apiKey');
 if (!store.get('apiUrl')) $('settings').open = true;
 $('saveSettings').addEventListener('click', (e) => {
-  store.set('apiUrl', $('apiUrl').value.trim().replace(/\/+$/, ''));
+  let u = $('apiUrl').value.trim().replace(/\/+$/, '');
+  if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+  $('apiUrl').value = u;
+  store.set('apiUrl', u);
   store.set('apiKey', $('apiKey').value.trim());
   e.target.textContent = 'Сохранено';
   setTimeout(() => { e.target.textContent = 'Сохранить'; }, 1500);
@@ -200,7 +203,8 @@ function section(title) { const s = el('section'); s.append(el('h3', title)); $(
 async function analyze(transcript, metrics) {
   const box = $('analysis');
   box.replaceChildren();
-  const url = store.get('apiUrl'), key = store.get('apiKey');
+  let url = store.get('apiUrl'); const key = store.get('apiKey');
+  if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url; // address pasted without https://
   if (!url || !key || !transcript) return;
   const wait = section('Разбор');
   wait.append(el('div', 'Claude разбирает ответ…', 'why'));
