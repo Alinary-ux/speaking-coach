@@ -129,7 +129,7 @@ function apiError(error, headers) {
   return json({ error: 'server_error' }, 500, headers);
 }
 
-const WHO = { them: 'Colleague', me: 'Alina', coach: 'Coach', hint: 'Hint' };
+const WHO = { them: 'Colleague', me: 'Alina', coach: 'Coach', hint: 'Hint', legend: 'Backstory (known to both)' };
 function historyText(history, persona) {
   return (Array.isArray(history) ? history.slice(-40) : [])
     .map((m) => `${m.who === 'them' ? persona || WHO.them : WHO[m.who] || 'Note'}: ${String(m.text || '').slice(0, 2000)}`)
@@ -155,7 +155,7 @@ async function turn(body, env, headers) {
   if (img) content.push(img);
   content.push({ type: 'text', text: (hist ? `Conversation so far:\n${hist}\n\n` : '') + turnTask({ ...body, kind }) });
   try {
-    const out = await askClaude(env, turnPrompt(body), content, SCHEMAS[kind], kind === 'hint' || kind === 'start' ? 600 : 3000);
+    const out = await askClaude(env, turnPrompt(body), content, SCHEMAS[kind], kind === 'hint' || kind === 'start' ? 900 : 3000);
     return json(out, 200, headers);
   } catch (error) {
     return apiError(error, headers);

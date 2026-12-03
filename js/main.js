@@ -1,13 +1,13 @@
 // English Speaking Coach: screens from Figma "Экраны MVP 3 · тихий стиль".
 // Screen numbers in comments match "4 Дизайн/Макеты-v3-для-разработки.md".
-import * as D from './data.js?v=202612032034';
-import * as API from './api.js?v=202612032034';
-import * as R from './recorder.js?v=202612032034';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032034';
+import * as D from './data.js?v=202612032040';
+import * as API from './api.js?v=202612032040';
+import * as R from './recorder.js?v=202612032040';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032040';
 import {
   h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
-} from './ui.js?v=202612032034';
+} from './ui.js?v=202612032040';
 
 const app = document.getElementById('app');
 const go = (path) => { if (location.hash !== '#' + path) location.hash = path; else render(); };
@@ -241,13 +241,14 @@ async function materialPayload(s) {
 }
 
 function historyFor(s) {
-  return s.messages.filter((m) => ['them', 'me', 'hint', 'coach'].includes(m.who) && (m.text || m.marked))
+  return s.messages.filter((m) => ['legend', 'them', 'me', 'hint', 'coach'].includes(m.who) && (m.text || m.marked))
     .map((m) => ({ who: m.who, text: m.who === 'me' ? m.text : m.text }));
 }
 
 async function turnBody(s, kind, extra = {}) {
   return {
     kind,
+    legend: kind === 'start' && (s.mode === 'surprise' || s.mode === 'situation'),
     scenario: { title: s.scenario.title, persona: s.scenario.persona, role: s.scenario.role, character: s.scenario.character, brief: s.scenario.brief, who_asks: s.scenario.who_asks, questions: s.scenario.questions },
     material: await materialPayload(s),
     history: historyFor(s),
@@ -262,6 +263,7 @@ async function firstLine(s) {
   try {
     const out = await API.turn(await turnBody(s, 'start'));
     Object.assign(wait, { pending: false, text: out.reply });
+    if (out.legend) s.messages.splice(s.messages.indexOf(wait), 0, { id: D.uid(), at: Date.now(), who: 'legend', text: out.legend });
     D.save(); paintChat(); paintComposer(); say(out.reply);
     if (pendingRecord) { pendingRecord = false; toggleRecord(); }
   } catch (e) {
@@ -292,6 +294,7 @@ function chatItems(s, readOnly) {
   for (const m of s.messages) {
     if (m.who === 'material') out.push(materialCard({ kind: m.kind, id: m.materialId }));
     else if (m.who === 'them') out.push(m.pending ? h('div', { class: 'msg msg-in msg-skeleton' }, skeleton(2)) : message({ side: 'in', meta: persona, children: m.text }));
+    else if (m.who === 'legend') out.push(message({ side: 'in', cls: 'msg-hint msg-legend', meta: 'Ситуация', children: m.text }));
     else if (m.who === 'hint') out.push(message({ side: 'in', cls: 'msg-hint', meta: 'Подсказка · вне роли', children: m.text }));
     else if (m.who === 'coach') out.push(message({ side: 'in', cls: 'msg-hint', meta: 'Коуч · вне роли', children: m.text }));
     else if (m.who === 'me') {
@@ -489,7 +492,11 @@ async function getHint(s) {
   paintChat();
   try {
     const out = await API.turn(await turnBody(s, 'hint'));
-    wait.text = out.hint; D.save(); paintChat();
+    const lines = [];
+    if (out.tell?.length) lines.push('Можно рассказать: ' + out.tell.join('; '));
+    if (out.ask?.length) lines.push('Можно спросить у него: ' + out.ask.join('; '));
+    if (out.start) lines.push(`Начни так: “${out.start}”`);
+    wait.text = lines.join('\n') || out.hint || '…'; D.save(); paintChat();
   } catch (e) {
     s.messages = s.messages.filter((x) => x !== wait); D.save();
     if (conv) { conv.hintUsed = false; paintComposer(); }

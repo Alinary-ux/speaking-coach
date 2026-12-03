@@ -84,8 +84,13 @@ const LEVELS = {
 const STRINGS = { type: 'array', items: { type: 'string' } };
 
 export const SCHEMAS = {
-  start: { type: 'object', additionalProperties: false, required: ['reply'], properties: { reply: { type: 'string' } } },
-  hint: { type: 'object', additionalProperties: false, required: ['hint'], properties: { hint: { type: 'string' } } },
+  start: { type: 'object', additionalProperties: false, required: ['legend', 'reply'], properties: { legend: { type: 'string' }, reply: { type: 'string' } } },
+  hint: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['tell', 'ask', 'start'],
+    properties: { tell: STRINGS, ask: STRINGS, start: { type: 'string' } },
+  },
   answer: {
     type: 'object',
     additionalProperties: false,
@@ -123,9 +128,14 @@ export function turnTask(b) {
   const metrics = `Metrics: ${Number(m.seconds) || 0} s of speech, ${Number(m.wpm) || 0} words per minute, ${Number(m.pauses) || 0} pauses longer than 1 s.`;
   switch (b.kind) {
     case 'start':
-      return 'Start the conversation in role: one short natural greeting plus your first question (a simple warm-up question if there is no material). Return it as "reply".';
+      return b.legend
+        ? `Invent a concrete, realistic backstory for this conversation, so Alina knows what to talk about without inventing it herself. "legend": 2-3 short lines in simple Russian, addressed to her ("Ты дизайнер в B2B-сервисе. Сделала новый экран прав доступа для админов. Mike хочет понять, какую проблему клиентов он решает."): who she is, what product or screen or situation, what the colleague wants. Then "reply": in role, one short natural greeting plus your first question, consistent with the legend.`
+        : 'Start the conversation in role: one short natural greeting plus your first question about her material. Return it as "reply" and an empty "legend".';
     case 'hint':
-      return 'Alina pressed "Hint". Out of role, give her the beginning of a possible answer to your last question (for example "The main reason was..." or "What I would focus on is..."), not a ready answer. One line, English. Return it as "hint".';
+      return `Alina pressed "Hint" because she does not know what to say to your last line. Out of role, help her get started, consistent with the backstory and the conversation so far:
+- "tell": 2-3 short ideas in simple Russian of what she could talk about, concrete to this situation (e.g. "что админы раньше выдавали права вручную и ошибались").
+- "ask": 0-1 counter-question she could ask you back, in Russian, if that fits (e.g. "уточни, какие роли он имеет в виду"); empty array if it does not fit.
+- "start": the beginning of a possible first English sentence (e.g. "The main problem we were solving was..."), not a full answer.`;
     case 'retell':
       return `Alina retold her previous answer, trying to use the corrections. Her retelling:\n"""${t}"""\n${metrics}\n\n${coachRules()}\n\nAlso: "better" = in short Russian, what improved compared with her first version; "still" = in short Russian, what is still wrong (empty string if nothing). Then "reply" continues the conversation in role.`;
     default:
