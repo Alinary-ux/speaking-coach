@@ -1,13 +1,13 @@
 // English Speaking Coach: screens from Figma "Экраны MVP 3 · тихий стиль".
 // Screen numbers in comments match "4 Дизайн/Макеты-v3-для-разработки.md".
-import * as D from './data.js?v=202612032041';
-import * as API from './api.js?v=202612032041';
-import * as R from './recorder.js?v=202612032041';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032041';
+import * as D from './data.js?v=202612032047';
+import * as API from './api.js?v=202612032047';
+import * as R from './recorder.js?v=202612032047';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032047';
 import {
   h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
-} from './ui.js?v=202612032041';
+} from './ui.js?v=202612032047';
 
 const app = document.getElementById('app');
 const go = (path) => { if (location.hash !== '#' + path) location.hash = path; else render(); };
@@ -140,11 +140,13 @@ async function storeFile(f) {
     if (f.size > 4.5e6) throw new Error('PDF больше 4,5 МБ, сделай скрин нужной страницы');
     const dataUrl = await readAsDataURL(f);
     await D.files.put(id, { kind: 'pdf', name: f.name, dataUrl });
+    D.uploadFile(id);
     return { id, kind: 'pdf' };
   }
   if (!f.type.startsWith('image/')) throw new Error('Этот тип файла не подходит');
   const dataUrl = await downscale(f, 1568);
   await D.files.put(id, { kind: 'image', name: f.name, dataUrl });
+  D.uploadFile(id);
   return { id, kind: 'image' };
 }
 const readAsDataURL = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
@@ -231,7 +233,7 @@ async function materialPayload(s) {
   const out = {};
   if (s.materialText) out.text = s.materialText;
   if (s.materialId) {
-    const f = await D.files.get(s.materialId).catch(() => null);
+    const f = await D.getFile(s.materialId);
     if (f?.dataUrl) {
       const [, mt, data] = f.dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
       if (data) out.image = { media_type: mt, data };
@@ -331,7 +333,7 @@ function materialCard({ kind, id, text, label }) {
     card.onclick = () => sheet({ title: label || 'Материал', content: h('div', { class: 'msg-text' }, text) });
   } else {
     card.append(h('div', { class: 'msg-text' }, kind === 'pdf' ? 'PDF' : 'Картинка'));
-    D.files.get(id).then((f) => {
+    D.getFile(id).then((f) => {
       if (!f) return;
       if (f.kind === 'image') card.replaceChildren(h('img', { src: f.dataUrl, alt: 'Материал' }));
       else card.replaceChildren(h('div', { class: 'msg-text' }, '📄 ' + (f.name || 'PDF')));
@@ -805,8 +807,24 @@ function profileScreen() {
       toggle('Озвучка', 'Читать реплики собеседника', prof.tts, (v) => { prof.tts = v; D.save(); if (!v) R.stopSpeaking(); }))),
     group('Приложение', h('section', { class: 'board list' },
       cell({ title: 'Тема', value: THEMES[currentTheme()], onClick: themeSheet }),
-      cell({ title: 'Сервер', value: D.server.ready ? 'Подключён' : 'Не настроен', onClick: () => go('/settings') }))));
+      cell({ title: 'Сервер', value: D.server.ready ? 'Подключён' : 'Не настроен', onClick: () => go('/settings') }),
+      dataCell())));
   return screen({ nav: navBar({ title: 'Профиль' }), body, tab: 'profile' });
+}
+
+// «Данные»: everything is kept on the server; the phone holds a copy.
+const SYNC_TEXT = { ok: 'Сохранены', idle: 'Сохранены', syncing: 'Сохраняю…', offline: 'Нет связи', error: 'Не сохранены', off: 'Не настроен' };
+function dataCell() {
+  const st = D.syncState();
+  const sub = st.status === 'error' ? 'Нажми, чтобы попробовать ещё раз'
+    : st.status === 'offline' ? 'Сохраню, когда появится интернет'
+    : st.at ? 'На сервере, последняя проверка ' + time(st.at) : 'Хранятся на твоём сервере';
+  const c = cell({ title: 'Данные', sub, value: SYNC_TEXT[st.status] || '', onClick: async () => {
+    await D.syncNow();
+    const now = D.syncState().status;
+    if (now === 'ok') toast('Данные сохранены'); else snackbar(now === 'offline' ? 'Нет интернета' : 'Сервер не ответил, попробую позже', { ic: 'wifi-off' });
+  } });
+  return c;
 }
 
 // Light / dark / follow the phone. Kept outside the main data so index.html can apply it before first paint.
@@ -845,8 +863,10 @@ function settingsScreen() {
     status.textContent = 'Проверяю…';
     try {
       const r = await API.ping();
-      status.textContent = r.groq ? 'Сервер на связи' : 'Сервер на связи, но на нём нет ключа Groq';
-      toast('Сервер на связи');
+      status.textContent = r.groq ? 'Сервер на связи. Загружаю твои данные…' : 'Сервер на связи, но на нём нет ключа Groq';
+      await D.syncNow();
+      const ok = D.syncState().status === 'ok';
+      toast(ok ? 'Данные загружены' : 'Сервер на связи');
       setTimeout(() => go('/chat'), 600);
     } catch (e) {
       status.textContent = API.errorText(e);
@@ -867,3 +887,15 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && !R.
 if (/^#\/(c|s)\//.test(location.hash) || !location.hash) history.replaceState(null, '', '#/chat');
 render();
 flushQueue();
+
+// Keep the data on the server: on start, when the network returns and when the app comes back.
+// After new data arrives from the server, redraw list screens (never an open conversation).
+const SYNC_REDRAW = /^#\/(chat\/?$|history|errors|words|profile|past\/)/;
+D.onSync(() => {
+  const st = D.syncState();
+  if (location.hash === '#/profile' && st.status !== 'syncing') return render();
+  if (st.status === 'ok' && st.pulled && SYNC_REDRAW.test(location.hash) && !document.querySelector('.sheet')) render();
+});
+D.syncNow();
+window.addEventListener('online', () => D.syncNow());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) D.syncNow(); });

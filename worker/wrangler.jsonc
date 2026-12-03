@@ -9,6 +9,9 @@
   "compatibility_flags": ["nodejs_compat"],
   // Keep variables and secrets added in the Cloudflare dashboard on every deploy
   "keep_vars": true,
+  // Alina's data (conversations, words, pictures): a Durable Object with SQLite storage, created on deploy
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
   "vars": {
     "ALLOWED_ORIGIN": "https://alinary-ux.github.io"
   }

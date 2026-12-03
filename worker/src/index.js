@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { turnPrompt, turnTask, SCHEMAS, summaryPrompt, SUMMARY_SCHEMA } from './coach.js';
+export { Store } from './store.js';
 
 const MODEL = 'claude-haiku-5-5';
 const MAX_TRANSCRIPT_CHARS = 6000;
@@ -178,6 +179,27 @@ async function summary(body, env, headers) {
   }
 }
 
+async function storage(path, body, env, headers) {
+  if (!env.STORE) return json({ error: 'no_store' }, 501, headers);
+  const store = env.STORE.get(env.STORE.idFromName('main'));
+  const id = String(body.id || '').replace(/[^\w-]/g, '').slice(0, 64);
+  try {
+    if (path === '/state/get') return json(await store.getState(), 200, headers);
+    if (path === '/state/put') {
+      if (!body.data || typeof body.data !== 'object') return json({ error: 'bad_state' }, 400, headers);
+      const out = await store.putState(Number(body.baseRev) || 0, body.data);
+      return json(out, out.conflict ? 409 : 200, headers);
+    }
+    if (!id) return json({ error: 'bad_id' }, 400, headers);
+    if (path === '/file/put') return json(await store.putFile(id, String(body.dataUrl || '')), 200, headers);
+    if (path === '/file/get') return json(await store.getFile(id), 200, headers);
+    if (path === '/file/del') return json(await store.delFile(id), 200, headers);
+  } catch (e) {
+    return json({ error: 'store_error', message: String(e.message || e).slice(0, 200) }, 500, headers);
+  }
+  return json({ error: 'not_found' }, 404, headers);
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
@@ -185,13 +207,14 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
 
     const url = new URL(request.url);
-    if (request.method !== 'POST' || !['/analyze', '/transcribe', '/turn', '/summary', '/ping'].includes(url.pathname)) return json({ error: 'not_found' }, 404, headers);
+    if (request.method !== 'POST' || !['/analyze', '/transcribe', '/turn', '/summary', '/ping', '/state/get', '/state/put', '/file/put', '/file/get', '/file/del'].includes(url.pathname)) return json({ error: 'not_found' }, 404, headers);
     if (!env.APP_KEY || request.headers.get('X-App-Key') !== env.APP_KEY) return json({ error: 'unauthorized' }, 401, headers);
-    if (url.pathname === '/ping') return json({ ok: true, groq: !!env.GROQ_API_KEY }, 200, headers);
+    if (url.pathname === '/ping') return json({ ok: true, groq: !!env.GROQ_API_KEY, store: !!env.STORE }, 200, headers);
     if (url.pathname === '/transcribe') return transcribe(request, env, headers);
 
     let body;
     try { body = await request.json(); } catch { return json({ error: 'bad_json' }, 400, headers); }
+    if (url.pathname.startsWith('/state/') || url.pathname.startsWith('/file/')) return storage(url.pathname, body, env, headers);
     if (url.pathname === '/turn') return turn(body, env, headers);
     if (url.pathname === '/summary') return summary(body, env, headers);
     const transcript = String(body.transcript || '').trim().slice(0, MAX_TRANSCRIPT_CHARS);

@@ -19,9 +19,18 @@ function load() {
   } catch {}
   return structuredClone(DEFAULT);
 }
-export function save() {
+let profileSnap = JSON.stringify(db.profile);
+function writeLocal() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { console.warn('save failed', e); }
+}
+// Every change: write to the phone right away, then send to the server a moment later.
+export function save() {
+  db.rev = (db.rev || 0) + 1;
+  const snap = JSON.stringify(db.profile);
+  if (snap !== profileSnap) { db.profileAt = Date.now(); profileSnap = snap; }
+  writeLocal();
   listeners.forEach((f) => f());
+  schedulePush();
 }
 export const data = () => db;
 export const onChange = (f) => listeners.add(f);
@@ -56,13 +65,16 @@ export function deleteSession(id) {
   const s = session(id);
   if (!s) return;
   db.sessions = db.sessions.filter((x) => x.id !== id);
+  db.deleted = [...new Set([...(db.deleted || []), id])];
   for (const w of db.words) {
     w.sources = w.sources.filter((src) => src.sessionId !== id);
     w.count = w.sources.length;
   }
-  db.words = db.words.filter((w) => w.count > 0 || w.status === 'memoria');
+  const gone = db.words.filter((w) => !(w.count > 0 || w.status === 'memoria')).map((w) => w.id);
+  db.deletedWords = [...new Set([...(db.deletedWords || []), ...gone])];
+  db.words = db.words.filter((w) => !gone.includes(w.id));
   const fileIds = [s.materialId, ...s.messages.map((m) => m.materialId)].filter(Boolean);
-  for (const f of fileIds) files.del(f).catch(() => {});
+  for (const f of fileIds) { files.del(f).catch(() => {}); remote('/file/del', { id: f }).catch(() => {}); }
   save();
 }
 
@@ -248,3 +260,136 @@ export const queue = {
   del: (id) => tx('queue', 'readwrite', (s) => s.delete(id)),
   all: () => tx('queue', 'readonly', (s) => s.getAll()),
 };
+
+
+// ---------- Sync with the server (a Durable Object behind our worker) ----------
+// The phone keeps a full copy. The server keeps the master copy, so data survives
+// deleting the home-screen icon or switching browsers.
+const sync = { status: 'idle', at: 0, timer: null, running: null, pulled: false };
+const syncListeners = new Set();
+export const syncState = () => ({ status: server.ready ? sync.status : 'off', at: sync.at, pulled: sync.pulled });
+export const onSync = (f) => syncListeners.add(f);
+const setSync = (status) => { sync.status = status; if (status === 'ok') sync.at = Date.now(); syncListeners.forEach((f) => f()); };
+
+async function remote(path, body) {
+  if (!server.ready) throw new Error('no_server');
+  const res = await fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App-Key': server.key }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({}));
+  if (res.status === 409) return { ...out, conflict: true };
+  if (!res.ok) throw new Error(out.error || 'http_' + res.status);
+  return out;
+}
+
+function schedulePush() {
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(() => syncNow(), 1500);
+}
+
+const LOCAL_ONLY = ['syncedRev', 'pendingFiles'];
+function forServer(d) {
+  const out = {};
+  for (const [k, v] of Object.entries(d)) if (!LOCAL_ONLY.includes(k)) out[k] = v;
+  out.sessions = d.sessions.map(({ building, ...s }) => s);
+  return out;
+}
+
+// Merge two copies: union of conversations and words, deletions win, newer profile wins.
+function merge(a, b) {
+  if (!b) return a;
+  const deleted = new Set([...(a.deleted || []), ...(b.deleted || [])]);
+  const deletedWords = new Set([...(a.deletedWords || []), ...(b.deletedWords || [])]);
+  const weight = (s) => s.messages.length * 10 + (s.summary ? 5 : 0) + (s.status !== 'active' ? 1 : 0);
+  const sessions = new Map();
+  for (const s of [...b.sessions || [], ...a.sessions || []]) {
+    if (deleted.has(s.id)) continue;
+    const cur = sessions.get(s.id);
+    if (!cur || weight(s) >= weight(cur)) sessions.set(s.id, s);
+  }
+  const words = new Map();
+  for (const w of [...b.words || [], ...a.words || []]) {
+    if (deletedWords.has(w.id)) continue;
+    const key = norm(w.en);
+    const cur = words.get(key);
+    if (!cur) { words.set(key, w); continue; }
+    const srcs = [...cur.sources];
+    for (const x of w.sources) if (!srcs.some((y) => y.sessionId === x.sessionId && y.at === x.at)) srcs.push(x);
+    const keep = w.status === 'memoria' || cur.status !== 'memoria' && (w.exported || 0) >= (cur.exported || 0) ? w : cur;
+    // Update the phone's own object in place, so open screens keep working with it.
+    words.set(key, Object.assign(w, { ...keep, sources: srcs, count: srcs.length }));
+  }
+  const newer = (a.profileAt || 0) >= (b.profileAt || 0) ? a : b;
+  return {
+    ...b, ...a,
+    profile: { ...DEFAULT.profile, ...newer.profile }, profileAt: newer.profileAt || 0,
+    sessions: [...sessions.values()].sort((x, y) => x.start - y.start),
+    words: [...words.values()],
+    rules: { ...(b.rules || {}), ...(a.rules || {}) },
+    deleted: [...deleted], deletedWords: [...deletedWords],
+  };
+}
+
+export function syncNow() {
+  if (!server.ready) { setSync('off'); return Promise.resolve(); }
+  if (sync.running) { schedulePush(); return sync.running; }
+  sync.running = (async () => {
+    setSync('syncing');
+    try {
+      let remoteState = await remote('/state/get', {});
+      const startRev = db.rev || 0;
+      let next = db;
+      const changedRemotely = remoteState.rev !== (db.syncedRev || 0);
+      const changedHere = startRev !== (db.pushedRev || 0);
+      sync.pulled = !!(changedRemotely && remoteState.data);
+      if (sync.pulled) next = merge(db, remoteState.data);
+      if (changedHere || changedRemotely) {
+        for (let i = 0; i < 4; i++) {
+          const r = await remote('/state/put', { baseRev: remoteState.rev, data: forServer(next) });
+          if (!r.conflict) { remoteState = { rev: r.rev }; break; }
+          remoteState = r;
+          next = merge(next, r.data);
+        }
+      }
+      // Keep changes made on the phone while we were talking to the server.
+      if ((db.rev || 0) !== startRev) next = merge(db, next);
+      const localRev = db.rev || 0;
+      db = { ...next, rev: localRev, syncedRev: remoteState.rev, pushedRev: localRev === startRev ? localRev : startRev, pendingFiles: db.pendingFiles || [] };
+      profileSnap = JSON.stringify(db.profile);
+      writeLocal();
+      await pushPendingFiles();
+      setSync('ok');
+      listeners.forEach((f) => f());
+      if ((db.rev || 0) !== (db.pushedRev || 0)) schedulePush();
+    } catch (e) {
+      setSync(navigator.onLine ? 'error' : 'offline');
+    } finally {
+      sync.running = null;
+    }
+  })();
+  return sync.running;
+}
+
+// Pictures: kept on the phone, uploaded to the server, downloaded when missing.
+export async function uploadFile(id) {
+  try {
+    const f = await files.get(id);
+    if (f) await remote('/file/put', { id, dataUrl: JSON.stringify(f) });
+    db.pendingFiles = (db.pendingFiles || []).filter((x) => x !== id);
+  } catch {
+    db.pendingFiles = [...new Set([...(db.pendingFiles || []), id])];
+  }
+  writeLocal();
+}
+async function pushPendingFiles() {
+  for (const id of [...(db.pendingFiles || [])]) await uploadFile(id);
+}
+export async function getFile(id) {
+  const local = await files.get(id).catch(() => null);
+  if (local) return local;
+  try {
+    const r = await remote('/file/get', { id });
+    if (!r.dataUrl) return null;
+    const f = JSON.parse(r.dataUrl);
+    await files.put(id, f).catch(() => {});
+    return f;
+  } catch { return null; }
+}
