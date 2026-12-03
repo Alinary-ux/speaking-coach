@@ -29,7 +29,7 @@ async function loadModel() {
   }).then((p) => {
     asr = p; loadedModel = name; loading = null;
     $('prog').style.width = '100%';
-    status('Модель готова. Зажми зелёную кнопку и говори по-английски.');
+    status('Модель готова. Нажми зелёную кнопку и говори по-английски, потом нажми ещё раз.');
     $('load').disabled = false;
     return p;
   }).catch((e) => {
@@ -67,7 +67,7 @@ async function start(e) {
   rec.start(250);
   t0 = performance.now();
   tick = setInterval(() => { $('timer').textContent = fmt((performance.now() - t0) / 1000); }, 200);
-  status('Слушаю… отпусти кнопку, когда закончишь.');
+  status('Слушаю… нажми кнопку ещё раз, когда закончишь.');
 }
 
 function stop() {
@@ -118,7 +118,7 @@ let lastResult = '';
 async function process(blob) {
   const total = (performance.now() - t0) / 1000;
   $('play').src = URL.createObjectURL(blob); $('play').hidden = false;
-  if (total < 0.6) { status('Слишком коротко, зажми и подержи.'); return; }
+  if (total < 0.6) { status('Слишком коротко, попробуй ещё раз.'); return; }
   try {
     status('Обрабатываю звук…');
     const pcm = await toPcm16k(blob);
@@ -148,8 +148,8 @@ async function process(blob) {
 $('load').addEventListener('click', () => loadModel().catch(() => {}));
 $('model').addEventListener('change', () => { asr = null; loadedModel = ''; $('prog').style.width = '0'; status('Нажми «Загрузить модель».'); });
 const mic = $('mic');
-mic.addEventListener('pointerdown', start);
-['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => mic.addEventListener(t, stop));
+// Tap to start, tap again to stop
+mic.addEventListener('click', (e) => { if (holding) stop(); else start(e); });
 mic.addEventListener('contextmenu', (e) => e.preventDefault());
 $('copy').addEventListener('click', async (e) => {
   try { await navigator.clipboard.writeText(lastResult); e.target.textContent = 'Скопировано'; }
