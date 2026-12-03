@@ -1,5 +1,5 @@
 // Talking to our Cloudflare Worker: Groq transcription and Claude Haiku conversation.
-import { server } from './data.js?v=202612032047';
+import { server } from './data.js?v=202612032051';
 
 export class ApiError extends Error {
   constructor(code, status) { super(code); this.code = code; this.status = status; }
@@ -19,7 +19,7 @@ async function call(path, body, type = 'application/json') {
     const e = new ApiError(navigator.onLine ? 'network' : 'offline'); e.detail = String(err?.message || '').slice(0, 120); throw e;
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new ApiError(data.error || 'http_' + res.status, res.status); e.detail = [data.status, data.message].filter(Boolean).join(' ').slice(0, 160); throw e; }
+  if (!res.ok) { const e = new ApiError(data.error || 'http_' + res.status, res.status); e.detail = [data.status, data.message, data.detail].filter(Boolean).join(' ').slice(0, 160); throw e; }
   return data;
 }
 

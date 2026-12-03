@@ -105,7 +105,8 @@ async function transcribe(request, env, headers) {
 }
 
 // Ask Claude Haiku for JSON that matches a schema.
-async function askClaude(env, system, content, schema, maxTokens = 3000) {
+// Haiku 5.5 thinks before answering, and thinking counts toward max_tokens, so the cap must be roomy.
+async function askClaude(env, system, content, schema, maxTokens = 16000) {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
   const response = await client.messages.create({
     model: MODEL,
@@ -116,13 +117,13 @@ async function askClaude(env, system, content, schema, maxTokens = 3000) {
   });
   if (response.stop_reason === 'refusal') throw Object.assign(new Error('refusal'), { code: 'refusal' });
   const text = response.content.find((x) => x.type === 'text')?.text;
-  if (!text) throw Object.assign(new Error('no_output'), { code: 'no_output' });
+  if (!text || response.stop_reason === 'max_tokens') throw Object.assign(new Error('no_output'), { code: 'no_output', stop: response.stop_reason });
   return JSON.parse(text);
 }
 
 function apiError(error, headers) {
   if (error.code === 'refusal') return json({ error: 'refusal' }, 422, headers);
-  if (error.code === 'no_output') return json({ error: 'no_output' }, 502, headers);
+  if (error.code === 'no_output') return json({ error: 'no_output', detail: error.stop }, 502, headers);
   if (error instanceof Anthropic.AuthenticationError) return json({ error: 'bad_api_key' }, 502, headers);
   if (error instanceof Anthropic.RateLimitError) return json({ error: 'rate_limited' }, 429, headers);
   if (error instanceof Anthropic.APIError) return json({ error: 'api_error', status: error.status, message: error.message }, 502, headers);
@@ -156,7 +157,7 @@ async function turn(body, env, headers) {
   if (img) content.push(img);
   content.push({ type: 'text', text: (hist ? `Conversation so far:\n${hist}\n\n` : '') + turnTask({ ...body, kind }) });
   try {
-    const out = await askClaude(env, turnPrompt(body), content, SCHEMAS[kind], kind === 'hint' || kind === 'start' ? 900 : 3000);
+    const out = await askClaude(env, turnPrompt(body), content, SCHEMAS[kind]);
     return json(out, 200, headers);
   } catch (error) {
     return apiError(error, headers);
@@ -173,7 +174,7 @@ async function summary(body, env, headers) {
   });
   const text = `Situation: ${String(body.title || 'Free talk').slice(0, 200)}\n\nConversation:\n${lines.join('\n')}`;
   try {
-    return json(await askClaude(env, summaryPrompt(), [{ type: 'text', text }], SUMMARY_SCHEMA, 3000), 200, headers);
+    return json(await askClaude(env, summaryPrompt(), [{ type: 'text', text }], SUMMARY_SCHEMA), 200, headers);
   } catch (error) {
     return apiError(error, headers);
   }
