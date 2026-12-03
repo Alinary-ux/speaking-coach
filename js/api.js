@@ -1,5 +1,5 @@
 // Talking to our Cloudflare Worker: Groq transcription and Claude Haiku conversation.
-import { server } from './data.js?v=202612032032';
+import { server } from './data.js?v=202612032034';
 
 export class ApiError extends Error {
   constructor(code, status) { super(code); this.code = code; this.status = status; }

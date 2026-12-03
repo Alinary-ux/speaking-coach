@@ -1,13 +1,13 @@
 // English Speaking Coach: screens from Figma "Экраны MVP 3 · тихий стиль".
 // Screen numbers in comments match "4 Дизайн/Макеты-v3-для-разработки.md".
-import * as D from './data.js?v=202612032032';
-import * as API from './api.js?v=202612032032';
-import * as R from './recorder.js?v=202612032032';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032032';
+import * as D from './data.js?v=202612032034';
+import * as API from './api.js?v=202612032034';
+import * as R from './recorder.js?v=202612032034';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032034';
 import {
   h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
-} from './ui.js?v=202612032032';
+} from './ui.js?v=202612032034';
 
 const app = document.getElementById('app');
 const go = (path) => { if (location.hash !== '#' + path) location.hash = path; else render(); };
@@ -531,6 +531,17 @@ function finishSheet(s) {
   });
 }
 
+// Delete a conversation: it stops counting in errors, words, level and charts.
+function deleteButton(s) {
+  return button('Удалить разговор', { kind: 'secondary', full: true, onClick: () => sheet({
+    title: 'Удалить разговор?',
+    content: (close) => h('div', { class: 'stack' },
+      h('p', null, 'Разговор, его ошибки и новые слова из него пропадут из статистики. Слова, которые уже в Memoria, останутся.'),
+      button('Удалить', { full: true, onClick: () => { close(); D.deleteSession(s.id); go('/history'); toast('Разговор удалён'); } }),
+      button('Отмена', { kind: 'secondary', full: true, onClick: close })),
+  }) });
+}
+
 // ---------- 1.4 Summary (also 1.6 for past conversations) ----------
 function summaryScreen(id, past) {
   const s = D.session(id);
@@ -542,15 +553,15 @@ function summaryScreen(id, past) {
   const paint = () => {
     if (s.summary) {
       body.replaceChildren(...summaryBlocks(s, past));
-      bottom.replaceChildren(past
-        ? button('Показать весь чат', { kind: 'secondary', full: true, onClick: () => go(`/past/${s.id}/chat`) })
-        : button('Новый разговор', { full: true, onClick: () => go('/chat/new') }));
+      bottom.replaceChildren(...(past
+        ? [button('Показать весь чат', { kind: 'secondary', full: true, onClick: () => go(`/past/${s.id}/chat`) }), deleteButton(s)]
+        : [button('Новый разговор', { full: true, onClick: () => go('/chat/new') })]));
     } else if (s.building) {
       body.replaceChildren(h('p', { class: 'muted' }, 'Собираю итог, это займёт до 10 секунд'), skeleton(1, 'hero-skel'), skeleton(4), board(skeleton(3)), board(skeleton(3)), board(skeleton(2)));
       bottom.replaceChildren();
     } else {
       body.replaceChildren(empty({ ic: 'info', title: 'Итог не собрался', text: 'Разговор сохранён. Попробуй собрать итог ещё раз.', action: button('Собрать итог', { onClick: () => build() }) }));
-      bottom.replaceChildren(past ? button('Показать весь чат', { kind: 'secondary', full: true, onClick: () => go(`/past/${s.id}/chat`) }) : null);
+      bottom.replaceChildren(...(past ? [button('Показать весь чат', { kind: 'secondary', full: true, onClick: () => go(`/past/${s.id}/chat`) }), deleteButton(s)] : [deleteButton(s)]));
     }
   };
   const build = async () => {

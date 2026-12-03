@@ -51,6 +51,21 @@ export function newSession({ scenario, mode, materialId = null, materialText = '
   return s;
 }
 
+// Delete a conversation and everything learned only from it. Words already copied to Memoria stay.
+export function deleteSession(id) {
+  const s = session(id);
+  if (!s) return;
+  db.sessions = db.sessions.filter((x) => x.id !== id);
+  for (const w of db.words) {
+    w.sources = w.sources.filter((src) => src.sessionId !== id);
+    w.count = w.sources.length;
+  }
+  db.words = db.words.filter((w) => w.count > 0 || w.status === 'memoria');
+  const fileIds = [s.materialId, ...s.messages.map((m) => m.materialId)].filter(Boolean);
+  for (const f of fileIds) files.del(f).catch(() => {});
+  save();
+}
+
 export function addMessage(s, m) { const msg = { id: uid(), at: Date.now(), ...m }; s.messages.push(msg); save(); return msg; }
 
 export const answers = (s) => s.messages.filter((m) => m.who === 'me' && m.status === 'ok' && !m.retell);
@@ -226,6 +241,7 @@ async function tx(store, mode, fn) {
 export const files = {
   put: (id, v) => tx('files', 'readwrite', (s) => s.put(v, id)),
   get: (id) => tx('files', 'readonly', (s) => s.get(id)),
+  del: (id) => tx('files', 'readwrite', (s) => s.delete(id)),
 };
 export const queue = {
   put: (id, v) => tx('queue', 'readwrite', (s) => s.put(v, id)),
