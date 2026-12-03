@@ -1,0 +1,113 @@
+/* Design tokens, named after the Figma variables (Sambl UI Kit, collection "theme").
+   To restyle the app, change values here only. Screens never use raw colors or sizes. */
+
+:root {
+  color-scheme: light;
+  /* Colors: light mode */
+  --layer-floor-0: #FFFFFF;
+  --overlay-neutral: #7273741F;
+  --layer-floor-scrim: #00000099;
+  --content-neutral-primary: #1D1D1D;
+  --content-neutral-secondary: #595959;
+  --content-neutral-tertiary: #818181;
+  --content-absinthe-primary: #34712B;
+  --background-brand-low: #ECF2FD;
+  --background-brand-high: #3761C2;
+  --content-brand-primary: #476AB8;
+  --background-neutral-high: #000000;
+  --content-on-neutral: #FFFFFF;
+  --background-negroni-high: #E149BF;
+  --background-prosecco-high: #E8C441;
+  --background-negroni-low: #FBEFF7;
+  --content-negroni-primary: #A8408F;
+  --background-prosecco-low: #FBF8EE;
+  --content-prosecco-primary: #97621D;
+  --border-neutral-secondary: #00000029;
+
+  /* Spacing (space/*) */
+  --space-0: 0px;
+  --space-50: 2px;
+  --space-100: 4px;
+  --space-150: 6px;
+  --space-200: 8px;
+  --space-300: 12px;
+  --space-350: 16px;
+  --space-400: 20px;
+  --space-450: 24px;
+  --space-600: 36px;
+  --space-700: 48px;
+
+  /* Radius (radius/*) */
+  --radius-300: 8px;
+  --radius-400: 12px;
+  --radius-500: 16px;
+  --radius-550: 20px;
+  --radius-600: 24px;
+  --radius-full: 999px;
+
+  /* Typography: Geist. Regular = default, SemiBold = accent */
+  --font-family: 'Geist', -apple-system, system-ui, sans-serif;
+  --font-weight-default: 400;
+  --font-weight-accent: 600;
+  --type-header-xl: 32px/38px var(--font-family);
+  --type-header-m: 22px/26px var(--font-family);
+  --type-header-s: 18px/22px var(--font-family);
+  --type-ui-header-xs: 16px/18px var(--font-family);
+  --type-paragraph-m: 16px/22px var(--font-family);
+  --type-compact-m: 16px/18px var(--font-family);
+  --type-compact-s: 14px/16px var(--font-family);
+  --type-compact-250: 14px/18px var(--font-family);
+
+  /* Sizes */
+  --size-icon: 24px;
+  --size-tap: 44px;
+  --size-screen-max: 480px;
+}
+
+/* Dark mode: same token names, dark values. Follows the phone unless data-theme forces a mode. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --layer-floor-0: #000000;
+    --overlay-neutral: #6F707133;
+    --layer-floor-scrim: #00000099;
+    --content-neutral-primary: #FFFFFF;
+    --content-neutral-secondary: #B9B9B9;
+    --content-neutral-tertiary: #8D8D8D;
+    --content-absinthe-primary: #64C964;
+    --background-brand-low: #1B1F27;
+    --background-brand-high: #3761C2;
+    --content-brand-primary: #96ADFF;
+    --background-neutral-high: #B9B9B9;
+    --content-on-neutral: #000000;
+    --background-negroni-high: #E149BF;
+    --background-prosecco-high: #EAC400;
+    --background-negroni-low: #261D23;
+    --content-negroni-primary: #FF87E0;
+    --background-prosecco-low: #26241C;
+    --content-prosecco-primary: #F5D779;
+    --border-neutral-secondary: #FFFFFF1F;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --layer-floor-0: #000000;
+  --overlay-neutral: #6F707133;
+  --layer-floor-scrim: #00000099;
+  --content-neutral-primary: #FFFFFF;
+  --content-neutral-secondary: #B9B9B9;
+  --content-neutral-tertiary: #8D8D8D;
+  --content-absinthe-primary: #64C964;
+  --background-brand-low: #1B1F27;
+  --background-brand-high: #3761C2;
+  --content-brand-primary: #96ADFF;
+  --background-neutral-high: #B9B9B9;
+  --content-on-neutral: #000000;
+  --background-negroni-high: #E149BF;
+  --background-prosecco-high: #EAC400;
+  --background-negroni-low: #261D23;
+  --content-negroni-primary: #FF87E0;
+  --background-prosecco-low: #26241C;
+  --content-prosecco-primary: #F5D779;
+  --border-neutral-secondary: #FFFFFF1F;
+}

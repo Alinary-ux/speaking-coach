@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Speak">
+<meta name="theme-color" content="#04140d">
+<link rel="manifest" href="../manifest.json">
+<link rel="apple-touch-icon" href="../icon.svg">
+<title>Speaking Coach · запись</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0b0b,#eef7f2);--mut:light-dark(#5b605d,#9db3a8);--acc:#00a86b;--rec:#e4002b;--card:light-dark(#f2f4f3,#10261b);--line:light-dark(#e3e6e4,#1d3a2c)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:calc(env(safe-area-inset-top,0px) + 20px) max(5vw,16px) calc(env(safe-area-inset-bottom,0px) + 24px)}
+h1{font-size:30px;line-height:1.1;letter-spacing:-.02em;margin:0 0 6px}
+p{margin:0 0 12px;color:var(--mut)}
+#status{font-size:14px;color:var(--mut);min-height:21px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:6px 0 14px}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#mic{display:grid;place-items:center;width:132px;height:132px;margin:18px auto 8px;border-radius:50%;border:0;background:var(--acc);color:#fff;font:600 16px/1.2 inherit;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:transform .1s,background .1s}
+#mic.on{background:var(--rec);transform:scale(1.12)}
+#mic:disabled{opacity:.5}
+#mic svg{width:44px;height:44px}
+#timer{text-align:center;font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;margin-bottom:12px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
+.stats div{background:var(--card);border-radius:12px;padding:10px 12px}
+.stats strong{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--mut)}
+#text{background:var(--card);border-radius:12px;padding:12px;min-height:72px;white-space:pre-wrap}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+button.s{font:600 15px inherit;min-height:44px;padding:0 16px;border-radius:10px;border:2px solid var(--ink);background:transparent;color:var(--ink)}
+select{font:15px inherit;min-height:44px;padding:0 10px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
+audio{width:100%;margin-top:10px}
+small{color:var(--mut);font-size:13px}
+#analysis{margin-top:14px;display:grid;gap:10px}
+#analysis section{background:var(--card);border-radius:12px;padding:12px}
+#analysis h3{margin:0 0 6px;font-size:15px}
+#analysis del{color:#e4002b;text-decoration-thickness:2px}
+#analysis ins{color:var(--acc);text-decoration:none;font-weight:600}
+#analysis .why{color:var(--mut);font-size:14px;margin:2px 0 8px}
+#analysis .lv{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center}
+#analysis .lv strong{display:block;font-size:20px}
+#analysis .lv span{font-size:12px;color:var(--mut)}
+details{margin-top:18px}
+details input{width:100%;font:16px inherit;min-height:44px;padding:0 10px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);margin:4px 0 10px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Нажми и говори</h1>
+  <p>Запись и расшифровка прямо на телефоне (Whisper): длительность, темп и паузы. На сервер уходит только текст для разбора.</p>
+
+  <div class="row">
+    <select id="model" aria-label="Модель" hidden>
+      <option value="Xenova/whisper-base.en" selected>Whisper base (≈80 МБ)</option>
+    </select>
+    <button class="s" id="load" hidden>Загрузить модель</button>
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;margin:0 0 10px"><input type="checkbox" id="keepFillers" checked style="width:20px;height:20px"> Сохранять «um / uh» (подсказка модели)</label>
+  <div id="status">Готовлю распознавание речи… Кнопка станет яркой, когда всё будет готово.</div>
+  <div class="bar"><i id="prog"></i></div>
+
+  <button id="mic" disabled aria-label="Нажми, чтобы начать или закончить запись">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+  </button>
+  <div id="timer">0:00</div>
+
+  <div class="stats">
+    <div><strong id="sDur">—</strong><span>длительность речи</span></div>
+    <div><strong id="sWpm">—</strong><span>слов в минуту</span></div>
+    <div><strong id="sPauses">—</strong><span>паузы длиннее 1 с</span></div>
+    <div><strong id="sFill">—</strong><span>uh / um / like</span></div>
+  </div>
+  <div id="text">Здесь появится расшифровка.</div>
+  <div id="analysis"></div>
+  <audio id="play" controls hidden></audio>
+  <div class="row"><button class="s" id="copy" hidden>Скопировать результат</button></div>
+  <details id="settings">
+    <summary>Настройки разбора</summary>
+    <label>Адрес сервера (Cloudflare Worker)<input id="apiUrl" placeholder="https://speaking-coach-api….workers.dev" autocomplete="off"></label>
+    <label>Пароль приложения<input id="apiKey" type="password" autocomplete="off"></label>
+    <button class="s" id="saveSettings">Сохранить</button>
+  </details>
+  <small id="dbg"></small>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

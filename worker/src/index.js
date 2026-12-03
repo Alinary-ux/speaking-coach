@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { turnPrompt, turnTask, SCHEMAS, summaryPrompt, SUMMARY_SCHEMA } from './coach.js';
 
 const MODEL = 'claude-haiku-5-5';
 const MAX_TRANSCRIPT_CHARS = 6000;
@@ -102,6 +103,81 @@ async function transcribe(request, env, headers) {
   return json({ text: String(data.text || '').trim() }, 200, headers);
 }
 
+// Ask Claude Haiku for JSON that matches a schema.
+async function askClaude(env, system, content, schema, maxTokens = 3000) {
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const response = await client.messages.create({
+    model: MODEL,
+    max_tokens: maxTokens,
+    system,
+    messages: [{ role: 'user', content }],
+    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
+  });
+  if (response.stop_reason === 'refusal') throw Object.assign(new Error('refusal'), { code: 'refusal' });
+  const text = response.content.find((x) => x.type === 'text')?.text;
+  if (!text) throw Object.assign(new Error('no_output'), { code: 'no_output' });
+  return JSON.parse(text);
+}
+
+function apiError(error, headers) {
+  if (error.code === 'refusal') return json({ error: 'refusal' }, 422, headers);
+  if (error.code === 'no_output') return json({ error: 'no_output' }, 502, headers);
+  if (error instanceof Anthropic.AuthenticationError) return json({ error: 'bad_api_key' }, 502, headers);
+  if (error instanceof Anthropic.RateLimitError) return json({ error: 'rate_limited' }, 429, headers);
+  if (error instanceof Anthropic.APIError) return json({ error: 'api_error', status: error.status, message: error.message }, 502, headers);
+  if (error instanceof SyntaxError) return json({ error: 'bad_model_json' }, 502, headers);
+  return json({ error: 'server_error' }, 500, headers);
+}
+
+const WHO = { them: 'Colleague', me: 'Alina', coach: 'Coach', hint: 'Hint' };
+function historyText(history, persona) {
+  return (Array.isArray(history) ? history.slice(-40) : [])
+    .map((m) => `${m.who === 'them' ? persona || WHO.them : WHO[m.who] || 'Note'}: ${String(m.text || '').slice(0, 2000)}`)
+    .join('\n');
+}
+
+// Attached mockup: a picture or a PDF.
+function imageBlock(img) {
+  if (!img || !img.data || img.data.length > 6_000_000) return null;
+  if (img.media_type === 'application/pdf') return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: img.data } };
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(img.media_type || '')) return null;
+  return { type: 'image', source: { type: 'base64', media_type: img.media_type, data: img.data } };
+}
+
+// One step of the conversation: first line, answer analysis + next line, retelling, or hint.
+async function turn(body, env, headers) {
+  const kind = ['start', 'answer', 'retell', 'hint'].includes(body.kind) ? body.kind : 'answer';
+  if ((kind === 'answer' || kind === 'retell') && !String(body.transcript || '').trim()) return json({ error: 'empty_transcript' }, 400, headers);
+  const persona = body.scenario?.persona;
+  const hist = historyText(body.history, persona);
+  const content = [];
+  const img = imageBlock(body.material?.image);
+  if (img) content.push(img);
+  content.push({ type: 'text', text: (hist ? `Conversation so far:\n${hist}\n\n` : '') + turnTask({ ...body, kind }) });
+  try {
+    const out = await askClaude(env, turnPrompt(body), content, SCHEMAS[kind], kind === 'hint' || kind === 'start' ? 600 : 3000);
+    return json(out, 200, headers);
+  } catch (error) {
+    return apiError(error, headers);
+  }
+}
+
+async function summary(body, env, headers) {
+  const items = Array.isArray(body.items) ? body.items.slice(-80) : [];
+  if (!items.some((m) => m.who === 'me')) return json({ error: 'empty_conversation' }, 400, headers);
+  const lines = items.map((m) => {
+    let line = `${m.who === 'me' ? 'Alina' : body.persona || 'Colleague'}: ${String(m.text || '').slice(0, 2000)}`;
+    for (const c of m.corrections || []) line += `\n  correction [${c.topic}, ${c.severity}]: "${c.original}" -> "${c.fixed}"`;
+    return line;
+  });
+  const text = `Situation: ${String(body.title || 'Free talk').slice(0, 200)}\n\nConversation:\n${lines.join('\n')}`;
+  try {
+    return json(await askClaude(env, summaryPrompt(), [{ type: 'text', text }], SUMMARY_SCHEMA, 3000), 200, headers);
+  } catch (error) {
+    return apiError(error, headers);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
@@ -109,12 +185,15 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
 
     const url = new URL(request.url);
-    if (request.method !== 'POST' || !['/analyze', '/transcribe'].includes(url.pathname)) return json({ error: 'not_found' }, 404, headers);
+    if (request.method !== 'POST' || !['/analyze', '/transcribe', '/turn', '/summary', '/ping'].includes(url.pathname)) return json({ error: 'not_found' }, 404, headers);
     if (!env.APP_KEY || request.headers.get('X-App-Key') !== env.APP_KEY) return json({ error: 'unauthorized' }, 401, headers);
+    if (url.pathname === '/ping') return json({ ok: true, groq: !!env.GROQ_API_KEY }, 200, headers);
     if (url.pathname === '/transcribe') return transcribe(request, env, headers);
 
     let body;
     try { body = await request.json(); } catch { return json({ error: 'bad_json' }, 400, headers); }
+    if (url.pathname === '/turn') return turn(body, env, headers);
+    if (url.pathname === '/summary') return summary(body, env, headers);
     const transcript = String(body.transcript || '').trim().slice(0, MAX_TRANSCRIPT_CHARS);
     if (!transcript) return json({ error: 'empty_transcript' }, 400, headers);
     const m = body.metrics || {};
