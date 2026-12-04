@@ -80,8 +80,8 @@ function json(body, status, headers) {
 // Speech to text with Whisper large-v3-turbo on Groq. The app sends the raw recording.
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const UNSURE_LOGPROB = -0.5;
-const REVIEW_EFFORT = 'medium';
-const PART_WORDS = 60; // a part is about 3-4 spoken sentences
+const REVIEW_EFFORT = 'low';
+const PART_WORDS = 45; // a part is about 3 spoken sentences
 
 // Split a long transcript into parts of whole sentences.
 function splitParts(text) {
@@ -230,6 +230,7 @@ async function turn(body, env, headers) {
     const checkPart = async (text, i) => {
       const pb = { ...b, transcript: text, part: parts.length > 1 ? { index: i, count: parts.length, full: b.transcript } : null };
       const first = await askClaude(env, reviewPrompt(body), withHistory(turnTask(pb)), SCHEMAS[kind], 32000, REVIEW_EFFORT);
+      if (!(first.corrections || []).length) return first; // nothing to re-read
       try {
         const proof = await askClaude(env, reviewPrompt(body), [{ type: 'text', text: proofTask(pb, first) }], SCHEMAS.proof);
         const kept = new Set(proof.corrections.map((c) => c.original.toLowerCase()));
@@ -239,11 +240,16 @@ async function turn(body, env, headers) {
         return first; // the second pass is a bonus; keep the first check if it fails
       }
     };
+    // The app may ask for the reply and the check as two requests (only: "reply" / "review"), so the reply shows first.
+    const wantReply = body.only !== 'review';
+    const wantReview = body.only !== 'reply';
     const [persona, ...checked] = await Promise.all([
-      askClaude(env, turnPrompt(body), withHistory(replyTask(b)), SCHEMAS.reply),
-      ...parts.map(checkPart),
+      wantReply ? askClaude(env, turnPrompt(body), withHistory(replyTask(b)), SCHEMAS.reply) : null,
+      ...(wantReview ? parts.map(checkPart) : []),
     ]);
+    if (!wantReview) return json({ reply: persona.reply }, 200, headers);
     const review = checked.length === 1 ? checked[0] : mergeParts(checked);
+    if (!wantReply) return json(review, 200, headers);
     return json({ ...review, reply: persona.reply }, 200, headers);
   } catch (error) {
     return apiError(error, headers);
