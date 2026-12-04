@@ -12,7 +12,12 @@ const SEVERITY = `Severity of each mistake:
 - "major": the meaning is lost or changed, a native speaker would ask again (wrong tense that changes meaning, wrong word, broken word order).
 - "notable": the meaning is clear but a native speaker hears the mistake at once ("admins, they said", "he go", wrong preposition in a fixed phrase).
 - "minor": clear and hardly noticeable by ear (a missing article, "sounds a bit odd but fine").
-Only real mistakes. If her version is acceptable, do not correct it for the sake of it.`;
+Only real mistakes. If her version is acceptable, do not correct it for the sake of it.
+
+Natural vs. wrong wording (for vocabulary and phrasing):
+- A mistake ("notable" or "major"): native speakers never say it this way. The combination does not exist in English or is a word-for-word translation from Russian ("make a photo", "explain me", "in this sphere", "I agree with you in this"). Test: you would find it almost only in texts written by learners.
+- "minor" (the app hides it unless she turns on the detailed mode): her phrase is correct and natives do say it, it is just less usual, a bit formal or clumsy; a native would only think "I'd phrase it differently". In "why" say so: "Так можно, но чаще говорят …".
+- If both her phrase and your idea are normal, do not mark anything.`;
 
 const CHECK_RULES = `What counts as a mistake:
 - The norm is natural spoken American English at work. Not mistakes: contractions (gonna, I'd), starting with And / So / But, an unfinished thought, a repeated word, filler words.
