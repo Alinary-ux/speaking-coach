@@ -3,7 +3,7 @@
 import * as D from './data.js?v=202612041506';
 import * as API from './api.js?v=202612041506';
 import * as R from './recorder.js?v=202612041506';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612041506';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel, pickSetting } from './scenarios.js?v=202612041506';
 import {
   h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, placeCorrections, snippet, fixedSentence, wordDiff, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
@@ -87,9 +87,17 @@ function startSurprise(recordNow = false) {
   begin({ scenario: sc, mode: 'surprise', recordNow });
 }
 
+// World and event of the last conversations, newest first, so the next one is different.
+function recentSettings() {
+  return [...D.data().sessions].sort((a, b) => b.start - a.start)
+    .filter((s) => s.scenario.world).map((s) => ({ world: s.scenario.world.id, event: s.scenario.event?.id }));
+}
+
 function begin({ scenario, mode, materialId = null, materialText = '', materialKind = '', recordNow = false }) {
   const p = PERSONAS[scenario.persona] || {};
-  const s = D.newSession({ scenario: { ...scenario, role: p.role, character: p.character }, mode, materialId, materialText, materialKind });
+  const set = (mode === 'situation' || mode === 'surprise') ? pickSetting(scenario, D.topTopics(5), recentSettings()) : null;
+  const setting = set ? { world: set.world, event: set.event } : {};
+  const s = D.newSession({ scenario: { ...scenario, role: p.role, character: p.character, ...setting }, mode, materialId, materialText, materialKind });
   pendingRecord = recordNow;
   go('/c/' + s.id);
 }
@@ -251,7 +259,9 @@ async function turnBody(s, kind, extra = {}) {
   return {
     kind,
     legend: kind === 'start' && (s.mode === 'surprise' || s.mode === 'situation'),
-    scenario: { title: s.scenario.title, persona: s.scenario.persona, role: s.scenario.role, character: s.scenario.character, brief: s.scenario.brief, who_asks: s.scenario.who_asks, questions: s.scenario.questions },
+    scenario: { title: s.scenario.title, persona: s.scenario.persona, role: s.scenario.role, character: s.scenario.character, brief: s.scenario.brief, who_asks: s.scenario.who_asks, questions: s.scenario.questions,
+      world: s.scenario.world ? { en: s.scenario.world.en, screens: s.scenario.world.screens, users: s.scenario.world.users } : null,
+      event: s.scenario.event ? s.scenario.event.en : '' },
     material: await materialPayload(s),
     history: historyFor(s),
     profile: { level: D.currentLevel(), stress: D.data().profile.stress, top_errors: D.topTopics(5), practice_words: D.practiceWords() },

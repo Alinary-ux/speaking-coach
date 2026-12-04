@@ -1,7 +1,7 @@
 // Prompts and output schemas for the conversation (/turn) and the end-of-chat summary (/summary).
 // Based on "3 Логика разговора/Логика-разговора.md" and "2 Продукт/Итог-сессии.md".
 
-export const LEARNER = `The learner is Alina, a Russian-speaking product designer (B2B admin tools) at about B1-B2 level. She practises American English for work: design reviews, defending decisions, talking to developers, PMs and stakeholders, job interviews. She speaks; her words reach you as a speech-recognition transcript, so ignore punctuation and capitalisation, and if a word looks like a mishearing (a similar-sounding word), do not treat it as her mistake.`;
+export const LEARNER = `The learner is Alina, a Russian-speaking product designer (in real life she designs B2B admin tools, but in practice conversations she works on whatever product the backstory says) at about B1-B2 level. She practises American English for work: design reviews, defending decisions, talking to developers, PMs and stakeholders, job interviews. She speaks; her words reach you as a speech-recognition transcript, so ignore punctuation and capitalisation, and if a word looks like a mishearing (a similar-sounding word), do not treat it as her mistake.`;
 
 const TOPICS = `Use one of these topic names when it fits, otherwise a short new one in the same style:
 Grammar (category "grammar"): "Артикли", "Предлоги", "Времена в рассказе", "Present Perfect", "Будущее время", "Conditionals", "Согласование (he go)", "Формы глагола", "-ing / -ed", "Множественное число", "Модальные глаголы", "Косвенная речь", "Местоимения".
@@ -41,6 +41,8 @@ function personaBlock(b) {
     `You play ${s.persona || 'a colleague'}${s.role ? ', ' + s.role : ''}.`,
     s.character ? `Character and manner: ${s.character}` : '',
     s.brief ? `Situation: ${s.brief}` : '',
+    s.world?.en ? `Product: Alina works as a product designer on ${String(s.world.en).slice(0, 200)} (typical screens: ${String(s.world.screens || '').slice(0, 200)}; users: ${String(s.world.users || '').slice(0, 200)}). Keep the whole conversation in this product; do not switch to admin panels or access rights unless the product is about them.` : '',
+    s.event ? `What is going on: ${String(s.event).slice(0, 300)}. Make it concrete for this product.` : '',
     s.who_asks === 'me' ? 'In this situation Alina asks the questions and you answer. Sometimes answer vaguely or incompletely, so she has to ask follow-up questions.' : 'You ask the questions; Alina mostly talks.',
     s.questions?.length ? `Question bank for this situation (rephrase, do not recite, add your own):\n- ${s.questions.join('\n- ')}` : '',
     b.material?.text ? `Alina's material (may be in Russian; ask about its specifics):\n"""${String(b.material.text).slice(0, 4000)}"""` : '',
@@ -191,11 +193,13 @@ export function turnTask(b) {
   switch (b.kind) {
     case 'start':
       return b.legend
-        ? `Invent a concrete, realistic backstory for this conversation, so Alina knows what to talk about without inventing it herself. "legend": 2-3 short lines in simple Russian, addressed to her ("Ты дизайнер в B2B-сервисе. Сделала новый экран прав доступа для админов. Mike хочет понять, какую проблему клиентов он решает."): who she is, what product or screen or situation, what the colleague wants. Then "reply": in role, one short natural greeting plus your first question, consistent with the legend.`
+        ? (b.scenario?.world?.en
+          ? `Write a concrete, simple backstory for this conversation from the product and what is going on (both given above), so Alina knows what to talk about without inventing it herself. Choose one specific screen or flow of this product and one concrete detail (what exactly broke, changed or was asked). Nothing that needs special knowledge, no numbers to remember. "legend": 2-3 short lines in simple Russian, addressed to her: who she is, what happened, what the colleague wants (for example, for a food delivery app and a bug: "Ты дизайнер в приложении доставки еды. Вчера вышел новый экран корзины, и у части людей не применяются промокоды. Mike хочет понять, что случилось и что делать до выходных."). Then "reply": in role, one short natural greeting plus your first question, consistent with the legend.`
+          : `Write a short, simple backstory for this conversation, so Alina knows the setting without inventing it herself. It is about her as a person and a designer, not about a specific product bug; do not make it about admin panels or access rights. "legend": 1-2 short lines in simple Russian, addressed to her: where she is and what the other person wants. Then "reply": in role, one short natural greeting plus your first question, consistent with the legend.`)
         : 'Start the conversation in role: one short natural greeting plus your first question about her material. Return it as "reply" and an empty "legend".';
     case 'hint':
       return `Alina pressed "Hint" because she does not know what to say to your last line. Out of role, help her get started, consistent with the backstory and the conversation so far:
-- "tell": 2-3 short ideas in simple Russian of what she could talk about, concrete to this situation (e.g. "что админы раньше выдавали права вручную и ошибались").
+- "tell": 2-3 short ideas in simple Russian of what she could talk about, concrete to this situation (e.g. "что гости видели ошибку на шаге оплаты и уходили").
 - "ask": 0-1 counter-question she could ask you back, in Russian, if that fits (e.g. "уточни, какие роли он имеет в виду"); empty array if it does not fit.
 - "start": the beginning of a possible first English sentence (e.g. "The main problem we were solving was..."), not a full answer.`;
     case 'retell':
