@@ -159,7 +159,7 @@ function imageBlock(img) {
 }
 
 // One step of the conversation: first line, answer analysis + next line, retelling, or hint.
-async function turn(body, env, headers) {
+export async function turn(body, env, headers) {
   const kind = ['start', 'answer', 'retell', 'hint'].includes(body.kind) ? body.kind : 'answer';
   if ((kind === 'answer' || kind === 'retell') && !String(body.transcript || '').trim()) return json({ error: 'empty_transcript' }, 400, headers);
   const persona = body.scenario?.persona;
@@ -220,6 +220,7 @@ async function storage(path, body, env, headers) {
       return json(out, out.conflict ? 409 : 200, headers);
     }
     if (!id) return json({ error: 'bad_id' }, 400, headers);
+    if (path === '/job/get') return json(await store.getJob(id), 200, headers);
     if (path === '/file/put') return json(await store.putFile(id, String(body.dataUrl || '')), 200, headers);
     if (path === '/file/get') return json(await store.getFile(id), 200, headers);
     if (path === '/file/del') return json(await store.delFile(id), 200, headers);
@@ -236,14 +237,21 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
 
     const url = new URL(request.url);
-    if (request.method !== 'POST' || !['/analyze', '/transcribe', '/turn', '/summary', '/ping', '/state/get', '/state/put', '/file/put', '/file/get', '/file/del'].includes(url.pathname)) return json({ error: 'not_found' }, 404, headers);
+    if (request.method !== 'POST' || !['/analyze', '/transcribe', '/turn', '/summary', '/ping', '/state/get', '/state/put', '/file/put', '/file/get', '/file/del', '/job/get'].includes(url.pathname)) return json({ error: 'not_found' }, 404, headers);
     if (!env.APP_KEY || request.headers.get('X-App-Key') !== env.APP_KEY) return json({ error: 'unauthorized' }, 401, headers);
     if (url.pathname === '/ping') return json({ ok: true, groq: !!env.GROQ_API_KEY, store: !!env.STORE }, 200, headers);
     if (url.pathname === '/transcribe') return transcribe(request, env, headers);
 
     let body;
     try { body = await request.json(); } catch { return json({ error: 'bad_json' }, 400, headers); }
-    if (url.pathname.startsWith('/state/') || url.pathname.startsWith('/file/')) return storage(url.pathname, body, env, headers);
+    if (url.pathname.startsWith('/state/') || url.pathname.startsWith('/file/') || url.pathname === '/job/get') return storage(url.pathname, body, env, headers);
+    // An answer check with a job id runs in the background (see Store.alarm); the app polls /job/get.
+    if (url.pathname === '/turn' && body.job && env.STORE && (body.kind === 'answer' || body.kind === 'retell')) {
+      const id = String(body.job).replace(/[^\w-]/g, '').slice(0, 64);
+      const store = env.STORE.get(env.STORE.idFromName('main'));
+      try { return json({ job: id, ...(await store.startJob(id, body)) }, 202, headers); }
+      catch (e) { return json({ error: 'store_error', message: String(e.message || e).slice(0, 200) }, 500, headers); }
+    }
     if (url.pathname === '/turn') return turn(body, env, headers);
     if (url.pathname === '/summary') return summary(body, env, headers);
     const transcript = String(body.transcript || '').trim().slice(0, MAX_TRANSCRIPT_CHARS);

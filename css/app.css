@@ -91,6 +91,7 @@ h1, h2, h3, p { margin: 0; }
 /* Corrections */
 .marked del { color: var(--content-neutral-tertiary); text-decoration: line-through; }
 .marked ins { color: var(--content-absinthe-primary); font-weight: var(--font-weight-accent); text-decoration: none; }
+.marked del + ins { margin-left: 0.25em; }
 
 /* ---------- Chat (ESC / Message, ESC / Correction) ---------- */
 .chat { display: flex; flex-direction: column; gap: var(--space-350); padding: var(--space-100) var(--space-350) var(--space-450); flex: 1; }

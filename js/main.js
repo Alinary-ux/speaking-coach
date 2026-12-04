@@ -1,13 +1,13 @@
 // English Speaking Coach: screens from Figma "Экраны MVP 3 · тихий стиль".
 // Screen numbers in comments match "4 Дизайн/Макеты-v3-для-разработки.md".
-import * as D from './data.js?v=202612041534';
-import * as API from './api.js?v=202612041534';
-import * as R from './recorder.js?v=202612041534';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel, pickSetting } from './scenarios.js?v=202612041534';
+import * as D from './data.js?v=202612041548';
+import * as API from './api.js?v=202612041548';
+import * as R from './recorder.js?v=202612041548';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel, pickSetting } from './scenarios.js?v=202612041548';
 import {
   h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, placeCorrections, snippet, fixedSentence, wordDiff, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
-} from './ui.js?v=202612041534';
+} from './ui.js?v=202612041548';
 
 const app = document.getElementById('app');
 const go = (path) => { if (location.hash !== '#' + path) location.hash = path; else render(); };
@@ -207,7 +207,8 @@ function conversation(id) {
   const view = h('div', { class: 'screen' },
     navBar({ title: titleOf(s), back: () => go('/chat/new'), right: h('button', { class: 'text-btn', onclick: () => finishSheet(s) }, 'Завершить') }),
     list, h('div', { class: 'bottom-stack' }, h('div', { class: 'snack-host' }), bottom));
-  conv = { s, list, bottom, mode: 'idle', retell: false, hintUsed: hintUsedSinceLastQuestion(s), timer: null };
+  const checking = s.messages.some((x) => x.who === 'me' && x.status === 'analyzing');
+  conv = { s, list, bottom, mode: checking ? 'busy' : 'idle', retell: false, hintUsed: hintUsedSinceLastQuestion(s), timer: null };
   paintChat();
   paintComposer();
   if (!s.messages.some((m) => m.who === 'them')) firstLine(s);
@@ -384,7 +385,7 @@ function paintComposer() {
     const busy = mode === 'busy';
     kids.push(h('div', { class: 'composer' },
       h('button', { class: 'icon-btn', 'aria-label': 'Прикрепить материал', disabled: busy, onclick: () => materialSheet(s) }, icon('clip')),
-      h('span', { class: 'composer-label' }, busy ? 'Разбираю ответ…' : conv.retell ? 'Скажи ещё раз с правками' : 'Нажми, чтобы говорить'),
+      h('span', { class: 'composer-label' }, busy ? 'Разбираю… можно свернуть' : conv.retell ? 'Скажи ещё раз с правками' : 'Нажми, чтобы говорить'),
       busy ? h('span', { class: 'mic-btn', 'aria-hidden': 'true' }, spinner()) : h('button', { class: 'mic-btn', 'aria-label': 'Говорить', onclick: toggleRecord }, icon('mic'))));
   }
   bottom.replaceChildren(...kids);
@@ -501,7 +502,7 @@ function retellNote(s, m, out) {
 }
 
 async function analyzeAnswer(s, m) {
-  m.status = 'analyzing'; D.save();
+  m.status = 'analyzing'; m.job = null; D.save();
   if (conv) { conv.mode = 'busy'; paintComposer(); }
   paintChat();
   try {
@@ -514,7 +515,43 @@ async function analyzeAnswer(s, m) {
     }
     const body = await turnBody(s, kind, extra);
     body.history = body.history.filter((x) => x.text !== m.text);
-    const out = await API.turn(body);
+    const id = m.id + '-' + Date.now().toString(36);
+    await API.startJob(id, body);
+    m.job = id; D.save();
+    await finishAnswer(s, m, await API.waitJob(id));
+  } catch (e) {
+    answerFailed(s, m, e);
+  }
+}
+
+// The check was sent earlier (maybe before the app was closed): pick up its result.
+const waiting = new Set();
+async function resumeAnswer(s, m) {
+  if (waiting.has(m.id)) return;
+  waiting.add(m.id);
+  try { await finishAnswer(s, m, await API.waitJob(m.job)); }
+  catch (e) { answerFailed(s, m, e); }
+  finally { waiting.delete(m.id); }
+}
+// On start: answers whose check was running when the app closed.
+function resumeAnswers() {
+  for (const s of D.data().sessions) for (const m of s.messages) {
+    if (m.who !== 'me' || m.status !== 'analyzing') continue;
+    if (m.job) resumeAnswer(s, m); else { m.status = 'failed'; D.save(); }
+  }
+}
+
+function answerFailed(s, m, e) {
+  if (m.status !== 'analyzing') return;
+  m.status = 'failed'; D.save();
+  if (conv?.s === s) { conv.mode = 'idle'; paintComposer(); paintChat(); }
+  if (e.code === 'offline') return offlineSnack();
+  snackbar('Не получилось разобрать ответ. ' + API.errorText(e), { action: 'Повторить', onAction: () => analyzeAnswer(s, m) });
+}
+
+async function finishAnswer(s, m, out) {
+  if (m.status !== 'analyzing') return;
+  {
     Object.assign(m, {
       status: 'ok', marked: out.marked || m.text, corrections: out.corrections || [], sentences: out.sentences || 1,
       used_topics: out.used_topics || [], used_words: out.used_words || [], levels: out.levels || null, offer_retell: !!out.offer_retell,
@@ -526,17 +563,10 @@ async function analyzeAnswer(s, m) {
       const note = frequentNote(s, out);
       if (note) { s.retellOffered = true; D.addMessage(s, { who: 'coach', text: note }); }
     }
+    m.job = null;
     D.addMessage(s, { who: 'them', text: out.reply });
     D.save();
-    if (conv) { conv.hintUsed = false; conv.mode = 'idle'; paintComposer(); }
-    paintChat();
-    say(out.reply);
-  } catch (e) {
-    if (e.code === 'offline') { m.status = 'failed'; D.save(); if (conv) { conv.mode = 'idle'; paintComposer(); } paintChat(); return offlineSnack(); }
-    m.status = 'failed'; D.save();
-    if (conv) { conv.mode = 'idle'; paintComposer(); }
-    paintChat();
-    snackbar('Не получилось разобрать ответ. ' + API.errorText(e), { action: 'Повторить', onAction: () => analyzeAnswer(s, m) });
+    if (conv?.s === s) { conv.hintUsed = false; conv.mode = 'idle'; paintComposer(); paintChat(); say(out.reply); }
   }
 }
 
@@ -938,6 +968,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && !R.
 if (/^#\/(c|s)\//.test(location.hash) || !location.hash) history.replaceState(null, '', '#/chat');
 render();
 flushQueue();
+resumeAnswers();
 
 // Keep the data on the server: on start, when the network returns and when the app comes back.
 // After new data arrives from the server, redraw list screens (never an open conversation).

@@ -1,5 +1,5 @@
 // Talking to our Cloudflare Worker: Groq transcription and Claude Haiku conversation.
-import { server } from './data.js?v=202612041534';
+import { server } from './data.js?v=202612041548';
 
 export class ApiError extends Error {
   constructor(code, status) { super(code); this.code = code; this.status = status; }
@@ -30,6 +30,28 @@ export const transcribe = async (blob, ctx = '') => {
   return { text: out.text || '', unsure: Array.isArray(out.unsure) ? out.unsure : [] };
 };
 export const turn = (body) => call('/turn', body);
+
+// Answer checks run on the server as a job, so leaving the app doesn't lose them.
+// startJob sends the answer; waitJob asks for the result until it is ready.
+export const startJob = (id, body) => call('/turn', { ...body, job: id });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const visible = () => document.visibilityState === 'visible' ? Promise.resolve()
+  : new Promise((r) => { const f = () => { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', f); r(); } }; document.addEventListener('visibilitychange', f); });
+export async function waitJob(id, { timeout = 5 * 60_000 } = {}) {
+  const t0 = Date.now();
+  let misses = 0;
+  for (;;) {
+    await visible();
+    let r = null;
+    try { r = await call('/job/get', { id }); misses = 0; }
+    catch (e) { if (e.code === 'offline' || e.code === 'network') { if (++misses > 20) throw e; } else throw e; }
+    if (r?.status === 'done') return r.result;
+    if (r?.status === 'error') { const e = new ApiError(r.error || 'job_failed'); e.detail = r.detail || ''; throw e; }
+    if (r?.status === 'missing') throw new ApiError('job_missing');
+    if (Date.now() - t0 > timeout) throw new ApiError('timeout');
+    await sleep(2000);
+  }
+}
 export const summarize = (body) => call('/summary', body);
 export const ping = () => call('/ping', {});
 
