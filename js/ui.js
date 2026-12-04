@@ -71,6 +71,104 @@ export function focusOn(markedText, c) {
   if (at < 0) return `[-${c.original}-] {+${c.fixed}+}`;
   return sent.slice(0, at) + `[-${sent.slice(at, at + c.original.length)}-] {+${c.fixed}+}` + sent.slice(at + c.original.length);
 }
+// ---------- Corrections: show only the words that change ----------
+// Fillers are dropped from the shown text; they are counted separately.
+export const stripFillers = (t) => String(t || '')
+  .replace(/,?\s*\b(uh+|um+|uhm|erm|hmm+)\b[,…]*(?=[\s.?!]|$)/gi, '')
+  .replace(/\.{3}|…/g, ' ').replace(/\s+([,.?!])/g, '$1').replace(/,\s*,/g, ',').replace(/\s{2,}/g, ' ').trim()
+  .replace(/(^|[.!?]\s+)([a-z])/g, (m, a, b) => a + b.toUpperCase());
+
+// Word diff of two short phrases as [-old-]{+new+} marks: unchanged words stay plain,
+// a missing word is only inserted, a wrong word is crossed out and replaced.
+export function wordDiff(a, b) {
+  const x = String(a || '').split(/\s+/).filter(Boolean), y = String(b || '').split(/\s+/).filter(Boolean);
+  const n = x.length, m = y.length, L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  // ops: ['=', word] | ['-', word] | ['+', word]
+  let ops = [], i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { ops.push(['=', x[i]]); i++; j++; }
+    else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) ops.push(['+', y[j++]]);
+    else ops.push(['-', x[i++]]);
+  }
+  // Word order: a word inserted and the same word deleted nearby → one replaced piece ("[-I can-]{+can I+}").
+  for (let a = 0; a < ops.length; a++) {
+    if (ops[a][0] === '=') continue;
+    const other = ops[a][0] === '+' ? '-' : '+';
+    for (let b = a + 1; b < Math.min(ops.length, a + 4); b++) {
+      if (ops[b][0] === other && ops[b][1].toLowerCase() === ops[a][1].toLowerCase()) {
+        for (let k = a; k <= b; k++) if (ops[k][0] === '=') { ops.splice(k, 1, ['-', ops[k][1]], ['+', ops[k][1]]); b++; k++; }
+        break;
+      }
+    }
+  }
+  const out = []; let del = [], ins = [];
+  const flush = () => { if (del.length) out.push(`[-${del.join(' ')}-]`); if (ins.length) out.push(`{+${ins.join(' ')}+}`); del = []; ins = []; };
+  // Keep the deleted and inserted words of one piece in their own order.
+  for (const [op, w] of ops) {
+    if (op === '=') { flush(); out.push(w); }
+    else if (op === '-') del.push(w); else ins.push(w);
+  }
+  flush();
+  return out.join(' ').replace(/-\] \{\+/g, '-]{+');
+}
+
+const startsSentence = (t, at) => at === 0 || /[.!?]\s+$/.test(t.slice(0, at));
+const capFix = (t, at, fixed) => (startsSentence(t, at) ? String(fixed).replace(/^[a-z]/, (x) => x.toUpperCase()) : fixed);
+
+// Place each correction in the answer. Returns the marked text, the corrected text
+// and where each correction landed (corrections that overlap an earlier one are not placed).
+export function placeCorrections(text, cs = []) {
+  const t = stripFillers(text), low = t.toLowerCase();
+  const spots = [];
+  (cs || []).forEach((c, k) => {
+    const orig = stripFillers(c.original);
+    if (!orig) return;
+    let from = 0, at;
+    while ((at = low.indexOf(orig.toLowerCase(), from)) >= 0) {
+      if (!spots.some((s) => at < s.end && at + orig.length > s.at)) break;
+      from = at + 1;
+    }
+    if (at >= 0) spots.push({ k, at, end: at + orig.length, c, fix: capFix(t, at, c.fixed) });
+  });
+  spots.sort((a, b) => a.at - b.at);
+  let marked = '', fixed = '', pos = 0;
+  for (const sp of spots) {
+    marked += t.slice(pos, sp.at) + wordDiff(t.slice(sp.at, sp.end), sp.fix);
+    fixed += t.slice(pos, sp.at) + sp.fix;
+    pos = sp.end;
+  }
+  marked += t.slice(pos); fixed += t.slice(pos);
+  return { text: t, marked, fixed, spots };
+}
+
+// A short piece around one mistake: a few words before and after, only this mistake marked.
+export function snippet(text, c, around = 3) {
+  const t = stripFillers(text), orig = stripFillers(c.original);
+  const at = orig ? t.toLowerCase().indexOf(orig.toLowerCase()) : -1;
+  if (at < 0) return wordDiff(c.original, c.fixed);
+  const before = t.slice(0, at).split(/\s+/).filter(Boolean), after = t.slice(at + orig.length).split(/\s+/).filter(Boolean);
+  const cut = (arr, fromEnd) => {
+    let w = fromEnd ? arr.slice(-around) : arr.slice(0, around);
+    // stay inside the sentence
+    if (fromEnd) { const k = w.map((x) => /[.!?]$/.test(x)).lastIndexOf(true); if (k >= 0) w = w.slice(k + 1); }
+    else { const k = w.findIndex((x) => /[.!?]$/.test(x)); if (k >= 0) w = w.slice(0, k + 1); }
+    return w;
+  };
+  const b = cut(before, true), a = cut(after, false);
+  const glue = (s) => (s && !/^[,.!?;:]/.test(s) ? ' ' : '');
+  const tail = t.slice(at + orig.length);
+  return (b.length < before.length && b.length ? '…' : '') + b.join(' ') + (b.length ? ' ' : '') + wordDiff(t.slice(at, at + orig.length), capFix(t, at, c.fixed))
+    + (a.length ? glue(tail.trimStart()) + a.join(' ') : '') + (a.length < after.length && !/[.!?]$/.test(a[a.length - 1] || '.') ? '…' : '');
+}
+
+// The whole corrected sentence that holds this mistake.
+export function fixedSentence(text, all, c) {
+  const { fixed } = placeCorrections(text, all);
+  const parts = fixed.split(/(?<=[.!?])\s+/);
+  return parts.find((p) => p.toLowerCase().includes(String(c.fixed || '').toLowerCase())) || fixed;
+}
+
 export function sentenceOf(text, i) {
   const parts = String(text || '').split(/(?<=[.!?])\s+(?![^[]*-\])(?![^{]*\+\})/);
   return parts[Math.min(parts.length - 1, Math.max(0, i | 0))] || text;
@@ -84,8 +182,18 @@ export function correctionCard(markedText, extra) {
   return h('div', { class: 'correction' }, h('div', { class: 'correction-meta' }, 'Как лучше'), h('div', { class: 'msg-text' }, marked(markedText)), extra);
 }
 
-export function example({ sev, text, note }) {
-  return h('div', { class: 'example' }, pimple(sev), h('div', { class: 'example-body' }, h('div', { class: 'example-text' }, marked(text)), note ? h('div', { class: 'example-note' }, note) : null));
+export function example({ sev, text, note, full }) {
+  const body = h('div', { class: 'example-text' }, marked(text));
+  const el = h('div', { class: 'example' + (full ? ' example-tap' : '') }, pimple(sev), h('div', { class: 'example-body' }, body, note ? h('div', { class: 'example-note' }, note) : null));
+  if (full) {
+    let open = false;
+    el.setAttribute('role', 'button'); el.tabIndex = 0;
+    el.setAttribute('aria-label', 'Показать всю фразу');
+    const toggle = (e) => { e.stopPropagation(); open = !open; body.replaceChildren(open ? h('span', { class: 'example-full' }, full) : marked(text)); };
+    el.addEventListener('click', toggle);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e); } });
+  }
+  return el;
 }
 
 export function chips(items, active, onPick) {

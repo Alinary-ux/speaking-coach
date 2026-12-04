@@ -5,7 +5,7 @@ import * as API from './api.js?v=202612032051';
 import * as R from './recorder.js?v=202612032051';
 import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel } from './scenarios.js?v=202612032051';
 import {
-  h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, message, correctionCard, example,
+  h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, placeCorrections, snippet, fixedSentence, wordDiff, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
 } from './ui.js?v=202612032051';
 
@@ -312,10 +312,12 @@ function chatItems(s, readOnly) {
       } else if (m.status === 'failed' && !readOnly) {
         out.push(h('div', { class: 'chat-actions' }, button('Повторить', { kind: 'secondary', cls: 'btn-small', ic: 'retry', onClick: () => analyzeAnswer(s, m) })));
       } else if (m.status === 'ok') {
-        const shown = (m.corrections || []).length ? m.marked : null;
+        // «Как лучше» is built from the same list of corrections the summary uses.
+        const placed = placeCorrections(m.text, m.corrections);
+        const shown = placed.spots.length ? placed.marked : null;
         const notes = [];
         if (m.used_words?.length) notes.push('🎯 ' + m.used_words.join(', '));
-        if (shown) out.push(correctionCard(m.marked, notes.length ? h('div', { class: 'correction-note' }, notes.join(' · ')) : null));
+        if (shown) out.push(correctionCard(shown, notes.length ? h('div', { class: 'correction-note' }, notes.join(' · ')) : null));
         else out.push(h('div', { class: 'correction' }, h('div', { class: 'correction-meta' }, 'Как лучше'), h('div', { class: 'msg-text' }, 'Всё правильно'), notes.length ? h('div', { class: 'correction-note' }, notes.join(' · ')) : null));
         if (!readOnly && m === lastMe && shown && !m.retell && conv?.mode === 'idle') {
           out.push(h('div', { class: 'chat-actions' }, button('Скажу ещё раз', { kind: 'secondary', cls: 'btn-small', onClick: () => { conv.retell = true; paintComposer(); toggleRecord(); } })));
@@ -455,8 +457,10 @@ async function transcribeAndAnalyze(s, m, blob) {
   await analyzeAnswer(s, m);
 }
 
-// Coach notes use the same [-old-]{+new+} marks as corrections.
-const fixMark = (c) => `[-${c.original}-] → {+${c.fixed}+}`;
+// Coach notes use the same [-old-]{+new+} marks as corrections, only the changed words.
+const fixMark = (c) => wordDiff(c.original, c.fixed);
+// An example in the summary / errors: a short piece around the mistake; tap shows the whole corrected sentence.
+const ex = (c) => (c.text ? { text: snippet(c.text, c), full: fixedSentence(c.text, c.all || [c], c) } : { text: focusOn(c.marked, c) });
 
 // After an answer: name the repeated frequent mistake and offer a retell, at most once per conversation.
 function frequentNote(s, out) {
@@ -641,7 +645,7 @@ function summaryBlocks(s, past) {
   if (past && (s.materialId || s.materialText)) blocks.push(materialCard(s.materialId ? { kind: s.materialKind, id: s.materialId } : { kind: 'text', text: s.materialText, label: s.mode === 'meeting' ? 'Встреча' : '' }));
 
   // Grammar by topic
-  const all = D.answers(s).flatMap((m) => (m.corrections || []).map((c) => ({ ...c, severity: D.severityOf(c), marked: m.marked })));
+  const all = D.answers(s).flatMap((m) => (m.corrections || []).map((c) => ({ ...c, severity: D.severityOf(c), marked: m.marked, text: m.text, all: m.corrections })));
   const shown = all.filter(D.visible);
   const minor = all.filter((c) => !D.visible(c));
   const byTopic = new Map();
@@ -658,12 +662,12 @@ function summaryBlocks(s, past) {
     const total = pats.get(topic)?.count || cs.length;
     grammar.push(h('button', { class: 'board', onclick: () => go('/errors/' + encodeURIComponent(topic)) },
       h('div', { class: 'topic-head' }, h('span', { class: 'topic-title' }, `${topic} · ${cs.length}`), badge(worst)),
-      h('div', { class: 'examples' }, cs.map((c, i) => example({ sev: c.severity, text: focusOn(c.marked, c), note: c.why + (i === cs.length - 1 && total > cs.length ? ` · повторяется ×${total}` : '') })))));
+      h('div', { class: 'examples' }, cs.map((c, i) => example({ sev: c.severity, ...ex(c), note: c.why + (i === cs.length - 1 && total > cs.length ? ` · повторяется ×${total}` : '') })))));
   }
   const extra = h('section', { class: 'board list' });
   if (minor.length && !D.data().profile.hardcore) {
     const minorCell = cell({ ic: 'info', title: `Ещё ${minor.length} ${plural(minor.length, 'мелкая ошибка', 'мелкие ошибки', 'мелких ошибок')}`, sub: 'Не влияют на оценку. Всегда показывать: «Хардкор» в профиле', onClick: () => {
-      minorCell.replaceWith(h('div', { class: 'examples', style: 'padding: var(--space-300) 0' }, minor.map((c) => example({ sev: 'minor', text: focusOn(c.marked, c), note: c.why }))));
+      minorCell.replaceWith(h('div', { class: 'examples', style: 'padding: var(--space-300) 0' }, minor.map((c) => example({ sev: 'minor', ...ex(c), note: c.why }))));
     } });
     extra.append(minorCell);
   }
@@ -766,7 +770,7 @@ function errorDetail(topic) {
     group('До «закрыта»', board(h('p', null, p.closed ? 'Закрыта: 3 разговора подряд без ошибки' : `3 разговора подряд без ошибки. Сейчас ${p.streak} из 3`), progress(p.streak / 3))),
     group('Правило', board(h('p', null, rule || 'Правило появится после итога разговора с этой ошибкой'))),
     group(`Мои случаи · ${p.count}`, h('section', { class: 'board' }, h('div', { class: 'examples' }, p.cases.map((c) => h('button', { style: 'text-align:left', onclick: () => go('/past/' + c.sessionId) },
-      example({ sev: c.severity, text: focusOn(c.marked, c), note: `${day(c.at)} · ${c.title}` })))))));
+      example({ sev: c.severity, ...ex(c), note: `${day(c.at)} · ${c.title}` })))))));
   return screen({ nav: navBar({ title: topic, back: back('/errors') }), body, tab: 'errors' });
 }
 
