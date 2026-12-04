@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { turnPrompt, turnTask, SCHEMAS, summaryPrompt, SUMMARY_SCHEMA } from './coach.js';
+import { turnPrompt, turnTask, replyTask, reviewPrompt, proofTask, SCHEMAS, summaryPrompt, SUMMARY_SCHEMA } from './coach.js';
 export { Store } from './store.js';
 
 const MODEL = 'claude-haiku-5-5';
@@ -79,6 +79,7 @@ function json(body, status, headers) {
 
 // Speech to text with Whisper large-v3-turbo on Groq. The app sends the raw recording.
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+const UNSURE_LOGPROB = -0.5;
 const FILLER_PROMPT = 'Umm, let me think, like, hmm... Okay, uh, here is what I am, um, thinking.';
 async function transcribe(request, env, headers) {
   if (!env.GROQ_API_KEY) return json({ error: 'no_groq_key' }, 501, headers);
@@ -91,8 +92,10 @@ async function transcribe(request, env, headers) {
   form.append('file', new Blob([audio], { type }), 'speech.' + ext);
   form.append('model', 'whisper-large-v3-turbo');
   form.append('language', 'en');
-  form.append('prompt', FILLER_PROMPT);
-  form.append('response_format', 'json');
+  // Optional context from the app (the colleague's last line, her learning phrases) helps Whisper with work terms.
+  const ctx = (new URL(request.url).searchParams.get('ctx') || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  form.append('prompt', ctx ? `${ctx} ${FILLER_PROMPT}` : FILLER_PROMPT);
+  form.append('response_format', 'verbose_json');
   form.append('temperature', '0');
   const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
@@ -101,19 +104,23 @@ async function transcribe(request, env, headers) {
   });
   if (!res.ok) return json({ error: 'groq_error', status: res.status, message: (await res.text()).slice(0, 300) }, 502, headers);
   const data = await res.json();
-  return json({ text: String(data.text || '').trim() }, 200, headers);
+  // Parts Whisper was not sure about: the coach must not blame her for possible mishearings there.
+  const unsure = (data.segments || [])
+    .filter((x) => x.avg_logprob < UNSURE_LOGPROB && String(x.text || '').trim())
+    .map((x) => String(x.text).trim());
+  return json({ text: String(data.text || '').trim(), unsure }, 200, headers);
 }
 
 // Ask Claude Haiku for JSON that matches a schema.
 // Haiku 5.5 thinks before answering, and thinking counts toward max_tokens, so the cap must be roomy.
-async function askClaude(env, system, content, schema, maxTokens = 16000) {
+async function askClaude(env, system, content, schema, maxTokens = 16000, effort = 'low') {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
   const response = await client.messages.create({
     model: MODEL,
     max_tokens: maxTokens,
     system,
     messages: [{ role: 'user', content }],
-    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
+    output_config: { effort, format: { type: 'json_schema', schema } },
   });
   if (response.stop_reason === 'refusal') throw Object.assign(new Error('refusal'), { code: 'refusal' });
   const text = response.content.find((x) => x.type === 'text')?.text;
@@ -155,10 +162,26 @@ async function turn(body, env, headers) {
   const content = [];
   const img = imageBlock(body.material?.image);
   if (img) content.push(img);
-  content.push({ type: 'text', text: (hist ? `Conversation so far:\n${hist}\n\n` : '') + turnTask({ ...body, kind }) });
+  const withHistory = (task) => [...content, { type: 'text', text: (hist ? `Conversation so far:\n${hist}\n\n` : '') + task }];
   try {
-    const out = await askClaude(env, turnPrompt(body), content, SCHEMAS[kind]);
-    return json(out, 200, headers);
+    if (kind === 'start' || kind === 'hint') return json(await askClaude(env, turnPrompt(body), withHistory(turnTask({ ...body, kind })), SCHEMAS[kind]), 200, headers);
+    // The colleague's reply and the coach's check run in parallel. The check thinks harder and then re-reads its own corrected version.
+    const b = { ...body, kind };
+    const [persona, review] = await Promise.all([
+      askClaude(env, turnPrompt(body), withHistory(replyTask(b)), SCHEMAS.reply),
+      (async () => {
+        const first = await askClaude(env, reviewPrompt(body), withHistory(turnTask(b)), SCHEMAS[kind], 16000, 'medium');
+        try {
+          const proof = await askClaude(env, reviewPrompt(body), [{ type: 'text', text: proofTask(b, first) }], SCHEMAS.proof);
+          const kept = new Set(proof.corrections.map((c) => c.original.toLowerCase()));
+          const frequent = first.frequent && kept.has(String(first.frequent.original).toLowerCase()) ? first.frequent : null;
+          return { ...first, marked: proof.marked, corrections: proof.corrections, ...(kind === 'answer' ? { frequent, offer_retell: first.offer_retell && !!frequent } : {}) };
+        } catch {
+          return first; // the second pass is a bonus; keep the first check if it fails
+        }
+      })(),
+    ]);
+    return json({ ...review, reply: persona.reply }, 200, headers);
   } catch (error) {
     return apiError(error, headers);
   }
