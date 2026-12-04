@@ -1,13 +1,13 @@
 // English Speaking Coach: screens from Figma "Экраны MVP 3 · тихий стиль".
 // Screen numbers in comments match "4 Дизайн/Макеты-v3-для-разработки.md".
-import * as D from './data.js?v=202612041506';
-import * as API from './api.js?v=202612041506';
-import * as R from './recorder.js?v=202612041506';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel, pickSetting } from './scenarios.js?v=202612041506';
+import * as D from './data.js?v=202612041529';
+import * as API from './api.js?v=202612041529';
+import * as R from './recorder.js?v=202612041529';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel, pickSetting } from './scenarios.js?v=202612041529';
 import {
   h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, placeCorrections, snippet, fixedSentence, wordDiff, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
-} from './ui.js?v=202612041506';
+} from './ui.js?v=202612041529';
 
 const app = document.getElementById('app');
 const go = (path) => { if (location.hash !== '#' + path) location.hash = path; else render(); };
