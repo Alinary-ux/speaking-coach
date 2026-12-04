@@ -475,9 +475,9 @@ function retellNote(s, m, out) {
   const still = out.still && Array.isArray(out.still) ? out.still : (out.corrections || []).filter(D.visible);
   const applied = out.applied ?? Math.max(0, total - still.length);
   const lines = [];
-  if (out.own_fix) lines.push(out.own_fix);
   if (!still.length) lines.push('Все правки учла');
   else lines.push((total ? `Учла ${Math.min(applied, total)} из ${total}. ` : '') + 'Осталось: ' + still.slice(0, 3).map(fixMark).join(', '));
+  if (out.own_fix) lines.push(out.own_fix);
   return lines.join('\n');
 }
 
