@@ -113,18 +113,23 @@ async function transcribe(request, env, headers) {
 
 // Ask Claude Haiku for JSON that matches a schema.
 // Haiku 5.5 thinks before answering, and thinking counts toward max_tokens, so the cap must be roomy.
-async function askClaude(env, system, content, schema, maxTokens = 16000, effort = 'low') {
+// Streaming keeps a large cap safe from request timeouts. If a long answer still runs out of room,
+// try once more with less thinking instead of failing.
+async function askClaude(env, system, content, schema, maxTokens = 32000, effort = 'low') {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
-  const response = await client.messages.create({
+  const response = await client.messages.stream({
     model: MODEL,
     max_tokens: maxTokens,
     system,
     messages: [{ role: 'user', content }],
     output_config: { effort, format: { type: 'json_schema', schema } },
-  });
+  }).finalMessage();
   if (response.stop_reason === 'refusal') throw Object.assign(new Error('refusal'), { code: 'refusal' });
   const text = response.content.find((x) => x.type === 'text')?.text;
-  if (!text || response.stop_reason === 'max_tokens') throw Object.assign(new Error('no_output'), { code: 'no_output', stop: response.stop_reason });
+  if (!text || response.stop_reason === 'max_tokens') {
+    if (effort !== 'low') return askClaude(env, system, content, schema, maxTokens, 'low');
+    throw Object.assign(new Error('no_output'), { code: 'no_output', stop: response.stop_reason });
+  }
   return JSON.parse(text);
 }
 
@@ -170,7 +175,7 @@ async function turn(body, env, headers) {
     const [persona, review] = await Promise.all([
       askClaude(env, turnPrompt(body), withHistory(replyTask(b)), SCHEMAS.reply),
       (async () => {
-        const first = await askClaude(env, reviewPrompt(body), withHistory(turnTask(b)), SCHEMAS[kind], 16000, 'medium');
+        const first = await askClaude(env, reviewPrompt(body), withHistory(turnTask(b)), SCHEMAS[kind], 32000, 'medium');
         try {
           const proof = await askClaude(env, reviewPrompt(body), [{ type: 'text', text: proofTask(b, first) }], SCHEMAS.proof);
           const kept = new Set(proof.corrections.map((c) => c.original.toLowerCase()));
