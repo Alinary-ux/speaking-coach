@@ -50,10 +50,12 @@ function render() {
 }
 window.addEventListener('hashchange', render);
 
+// Bottom button(s) and the tab bar share one footer pinned to the bottom of the screen.
 function screen({ nav, body, bottom, tab, cls = '' }) {
+  const stack = bottom ? h('div', { class: 'bottom-stack' + (tab ? ' with-tabs' : '') }, bottom) : null;
+  const tabs = tab ? tabBar(tab, goTab) : null;
   return h('div', { class: 'screen ' + cls }, nav, body,
-    bottom ? h('div', { class: 'bottom-stack' + (tab ? ' with-tabs' : '') }, bottom) : null,
-    tab ? tabBar(tab, goTab) : null);
+    stack && tabs ? h('div', { class: 'screen-footer' }, stack, tabs) : stack || tabs);
 }
 
 // ---------- 1.1 New conversation ----------
@@ -793,7 +795,7 @@ function wordsScreen(tab) {
   const fresh = words.filter((w) => w.status === 'new');
   const memoria = words.filter((w) => w.status === 'memoria').sort((a, b) => (b.exported || 0) - (a.exported || 0));
   const seg = segmented([['new', `Новые · ${fresh.length}`], ['memoria', `В Memoria · ${memoria.length}`]], tab, (id) => go(id === 'new' ? '/words' : '/words/memoria'));
-  let content, bottom = null;
+  let content, right = null;
   if (tab === 'memoria') {
     content = memoria.length
       ? h('section', { class: 'board list' }, memoria.map((w) => cell({ title: w.en, sub: `${w.ru} · перенесено ${day(w.exported).toLowerCase() === 'сегодня' ? 'сегодня' : day(w.exported)}`, onClick: () => wordSheet(w) })))
@@ -803,20 +805,19 @@ function wordsScreen(tab) {
       ? h('section', { class: 'board list' }, fresh.slice().reverse().map((w) => cell({ title: w.en, sub: w.ru + (w.instead ? ` · вместо «${w.instead}»` : ''), value: w.count > 1 ? `×${w.count}` : null, onClick: () => wordSheet(w) })))
       : empty({ ic: 'words', title: 'Новых слов нет', text: 'Они появятся после разговора' });
     if (fresh.length) {
-      const btn = button('Скопировать для Memoria', { full: true, ic: 'copy', onClick: async () => {
+      // 3.1: copy lives in the top bar, away from the tab bar, so it isn't tapped by accident.
+      right = h('button', { class: 'icon-btn tinted', 'aria-label': 'Скопировать для Memoria', onclick: async () => {
         const text = fresh.map((w) => `${w.en} ; ${w.ru}`).join('\n');
         try { await navigator.clipboard.writeText(text); } catch { return snackbar('Не получилось скопировать. Попробуй ещё раз'); }
         const now = Date.now();
         for (const w of fresh) { w.status = 'memoria'; w.exported = now; }
         D.save();
-        toast(`${fresh.length} ${plural(fresh.length, 'слово', 'слова', 'слов')} в буфере обмена`);
-        btn.lastChild.textContent = 'Скопировано'; btn.disabled = true;
+        toast(`Скопировано: ${fresh.length} ${plural(fresh.length, 'слово', 'слова', 'слов')}`);
         setTimeout(render, 1400);
-      } });
-      bottom = btn;
+      } }, icon('copy'));
     }
   }
-  return screen({ nav: navBar({ title: 'Слова' }), body: h('main', { class: 'content' }, seg, content), bottom, tab: 'words' });
+  return screen({ nav: navBar({ title: 'Слова', right, below: seg }), body: h('main', { class: 'content' }, content), tab: 'words' });
 }
 
 // 3.1b Word detail

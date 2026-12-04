@@ -17,11 +17,13 @@ export function h(tag, props, ...kids) {
 
 export const icon = (name, cls = '') => h('span', { class: `ic ${cls}`, style: `-webkit-mask-image:url(icons/${name}.svg);mask-image:url(icons/${name}.svg)`, 'aria-hidden': 'true' });
 
-export function navBar({ title, back, right }) {
-  return h('header', { class: 'navbar' },
+// below: optional row under the title that stays pinned with the bar (e.g. segmented tabs).
+export function navBar({ title, back, right, below }) {
+  return h('header', { class: 'navbar' + (below ? ' with-below' : '') },
     back ? h('button', { class: 'icon-btn tinted', 'aria-label': 'Назад', onclick: back }, icon('chevron-left')) : h('span', { class: 'navbar-slot' }),
     h('h1', { class: 'navbar-title' }, title),
-    right || h('span', { class: 'navbar-slot' }));
+    right || h('span', { class: 'navbar-slot' }),
+    below ? h('div', { class: 'navbar-below' }, below) : null);
 }
 
 const TABS = [['chat', 'Чат', 'chat'], ['errors', 'Ошибки', 'errors'], ['words', 'Слова', 'words'], ['profile', 'Профиль', 'profile']];
