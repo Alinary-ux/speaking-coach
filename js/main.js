@@ -298,7 +298,7 @@ function chatItems(s, readOnly) {
     else if (m.who === 'them') out.push(m.pending ? h('div', { class: 'msg msg-in msg-skeleton' }, skeleton(2)) : message({ side: 'in', meta: persona, children: m.text }));
     else if (m.who === 'legend') out.push(h('section', { class: 'board legend' }, h('h2', { class: 'topic-title' }, 'Ситуация'), h('div', { class: 'msg-text' }, m.text)));
     else if (m.who === 'hint') out.push(message({ side: 'in', meta: 'Подсказка · вне роли', children: m.text }));
-    else if (m.who === 'coach') out.push(message({ side: 'in', cls: 'msg-hint', meta: 'Коуч · вне роли', children: m.text }));
+    else if (m.who === 'coach') out.push(message({ side: 'in', cls: 'msg-hint', meta: 'Коуч · вне роли', children: marked(m.text) }));
     else if (m.who === 'me') {
       const meta = `Ты · ${m.retell ? 'ещё раз · ' : ''}${dur(m.dur || 0)}`;
       if (m.status === 'transcribing' || m.status === 'queued') {
@@ -455,13 +455,45 @@ async function transcribeAndAnalyze(s, m, blob) {
   await analyzeAnswer(s, m);
 }
 
+// Coach notes use the same [-old-]{+new+} marks as corrections.
+const fixMark = (c) => `[-${c.original}-] → {+${c.fixed}+}`;
+
+// After an answer: name the repeated frequent mistake and offer a retell, at most once per conversation.
+function frequentNote(s, out) {
+  if (s.retellOffered) return '';
+  const c = out.frequent?.original ? out.frequent
+    : out.offer_retell ? (out.corrections || []).find((x) => D.severityOf(x) !== 'minor') || (out.corrections || [])[0] : null;
+  if (!c) return '';
+  return `Снова ${String(c.topic || 'частая ошибка').replace(/^./, (x) => x.toLowerCase())}: ${fixMark(c)}. Можешь сказать эту мысль ещё раз с правками, или просто отвечай ${s.scenario.persona}.`;
+}
+
+// After a retell: one line, how many of the previous corrections she used and what is left.
+function retellNote(s, m, out) {
+  const idx = s.messages.indexOf(m);
+  const prev = s.messages.slice(0, idx).reverse().find((x) => x.who === 'me' && !x.retell && x.status === 'ok');
+  const total = out.total ?? (prev?.corrections || []).filter(D.visible).length;
+  const still = out.still && Array.isArray(out.still) ? out.still : (out.corrections || []).filter(D.visible);
+  const applied = out.applied ?? Math.max(0, total - still.length);
+  const lines = [];
+  if (out.own_fix) lines.push(out.own_fix);
+  if (!still.length) lines.push('Все правки учла');
+  else lines.push((total ? `Учла ${Math.min(applied, total)} из ${total}. ` : '') + 'Осталось: ' + still.slice(0, 3).map(fixMark).join(', '));
+  return lines.join('\n');
+}
+
 async function analyzeAnswer(s, m) {
   m.status = 'analyzing'; D.save();
   if (conv) { conv.mode = 'busy'; paintComposer(); }
   paintChat();
   try {
     const kind = m.retell ? 'retell' : 'answer';
-    const body = await turnBody(s, kind, { transcript: m.text, metrics: m.metrics });
+    const extra = { transcript: m.text, metrics: m.metrics };
+    if (m.retell) {
+      // The answer being retold, with our correction, so the retell is checked against it.
+      const prev = s.messages.slice(0, s.messages.indexOf(m)).reverse().find((x) => x.who === 'me' && !x.retell && x.status === 'ok');
+      if (prev) extra.previous = { text: prev.text, marked: prev.marked || prev.text, corrections: (prev.corrections || []).map(({ original, fixed }) => ({ original, fixed })) };
+    }
+    const body = await turnBody(s, kind, extra);
     body.history = body.history.filter((x) => x.text !== m.text);
     const out = await API.turn(body);
     Object.assign(m, {
@@ -469,10 +501,11 @@ async function analyzeAnswer(s, m) {
       used_topics: out.used_topics || [], used_words: out.used_words || [], levels: out.levels || null, offer_retell: !!out.offer_retell,
     });
     if (m.retell) {
-      const note = [out.better && 'Стало лучше: ' + out.better, out.still && 'Ещё осталось: ' + out.still].filter(Boolean).join('\n');
+      const note = retellNote(s, m, out);
       if (note) D.addMessage(s, { who: 'coach', text: note });
-    } else if (out.offer_retell && (out.corrections || []).length) {
-      D.addMessage(s, { who: 'coach', text: 'Эта ошибка из твоих частых. Нажми «Скажу ещё раз» и повтори мысль с правками.' });
+    } else {
+      const note = frequentNote(s, out);
+      if (note) { s.retellOffered = true; D.addMessage(s, { who: 'coach', text: note }); }
     }
     D.addMessage(s, { who: 'them', text: out.reply });
     D.save();
