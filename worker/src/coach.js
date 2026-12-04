@@ -222,7 +222,9 @@ export function turnTask(b) {
 - "total" = how many previous corrections there were; "applied" = how many of them she used correctly; "still" = the previous corrections she did not apply (original = what she said now, fixed = the right form).
 - "corrections" and "marked" cover only real mistakes in the retelling, by the same rules.`;
     default:
-      return `Her answer:\n"""${t}"""\n${unsureBlock(b)}${metrics}\n\n${coachRules()}`;
+      return b.part
+        ? `Her whole answer, for context only:\n"""${String(b.part.full).slice(0, 6000)}"""\n\nCheck only part ${b.part.index + 1} of ${b.part.count} of it:\n"""${t}"""\n${unsureBlock(b)}${metrics}\n\n${coachRules()}\n\nAll fields refer to this part only; "original" quotes must come from this part.`
+        : `Her answer:\n"""${t}"""\n${unsureBlock(b)}${metrics}\n\n${coachRules()}`;
   }
 }
 

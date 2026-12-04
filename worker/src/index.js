@@ -80,6 +80,59 @@ function json(body, status, headers) {
 // Speech to text with Whisper large-v3-turbo on Groq. The app sends the raw recording.
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const UNSURE_LOGPROB = -0.5;
+const REVIEW_EFFORT = 'medium';
+const PART_WORDS = 60; // a part is about 3-4 spoken sentences
+
+// Split a long transcript into parts of whole sentences.
+function splitParts(text) {
+  const sentences = String(text).trim().split(/(?<=[.!?])\s+/).filter(Boolean)
+    // a very long run-on sentence is cut at commas
+    .flatMap((s) => (s.split(/\s+/).length > PART_WORDS * 1.5 ? s.split(/(?<=,)\s+/) : [s]));
+  const parts = [];
+  let cur = [];
+  let words = 0;
+  for (const s of sentences) {
+    cur.push(s);
+    words += s.split(/\s+/).length;
+    if (words >= PART_WORDS) { parts.push(cur.join(' ')); cur = []; words = 0; }
+  }
+  if (cur.length) {
+    // a short tail joins the previous part
+    if (parts.length && words < PART_WORDS / 3) parts[parts.length - 1] += ' ' + cur.join(' ');
+    else parts.push(cur.join(' '));
+  }
+  return parts.length ? parts : [String(text)];
+}
+
+const LEVEL_ORDER = ['A1', 'A2', 'A2+', 'B1', 'B1+', 'B2', 'B2+', 'C1', 'C1+', 'C2'];
+function middleLevel(list) {
+  const known = list.filter((x) => LEVEL_ORDER.includes(x)).sort((a, b) => LEVEL_ORDER.indexOf(a) - LEVEL_ORDER.indexOf(b));
+  return known.length ? known[Math.floor((known.length - 1) / 2)] : list[0] || '';
+}
+
+// Put the checks of all parts back together as one answer.
+function mergeParts(checked) {
+  let offset = 0;
+  const corrections = [];
+  for (const r of checked) {
+    for (const c of r.corrections || []) corrections.push({ ...c, sentence: (Number(c.sentence) || 0) + offset });
+    offset += Number(r.sentences) || 1;
+  }
+  const uniq = (k) => [...new Set(checked.flatMap((r) => r[k] || []))];
+  const levels = {};
+  for (const k of ['grammar', 'vocabulary', 'fluency', 'coherence']) levels[k] = middleLevel(checked.map((r) => r.levels?.[k]).filter(Boolean));
+  const frequent = checked.find((r) => r.frequent)?.frequent || null;
+  return {
+    marked: checked.map((r) => r.marked).join(' '),
+    corrections,
+    sentences: offset,
+    used_topics: uniq('used_topics'),
+    used_words: uniq('used_words'),
+    offer_retell: checked.some((r) => r.offer_retell),
+    frequent,
+    levels,
+  };
+}
 const FILLER_PROMPT = 'Umm, let me think, like, hmm... Okay, uh, here is what I am, um, thinking.';
 async function transcribe(request, env, headers) {
   if (!env.GROQ_API_KEY) return json({ error: 'no_groq_key' }, 501, headers);
@@ -170,22 +223,27 @@ async function turn(body, env, headers) {
   const withHistory = (task) => [...content, { type: 'text', text: (hist ? `Conversation so far:\n${hist}\n\n` : '') + task }];
   try {
     if (kind === 'start' || kind === 'hint') return json(await askClaude(env, turnPrompt(body), withHistory(turnTask({ ...body, kind })), SCHEMAS[kind]), 200, headers);
-    // The colleague's reply and the coach's check run in parallel. The check thinks harder and then re-reads its own corrected version.
+    // The colleague's reply and the coach's check run in parallel. A long answer is checked in parts at the same time,
+    // so it takes about as long as a short one. Each part is checked, then its corrected version is re-read.
     const b = { ...body, kind };
-    const [persona, review] = await Promise.all([
+    const parts = kind === 'answer' ? splitParts(b.transcript) : [String(b.transcript)];
+    const checkPart = async (text, i) => {
+      const pb = { ...b, transcript: text, part: parts.length > 1 ? { index: i, count: parts.length, full: b.transcript } : null };
+      const first = await askClaude(env, reviewPrompt(body), withHistory(turnTask(pb)), SCHEMAS[kind], 32000, REVIEW_EFFORT);
+      try {
+        const proof = await askClaude(env, reviewPrompt(body), [{ type: 'text', text: proofTask(pb, first) }], SCHEMAS.proof);
+        const kept = new Set(proof.corrections.map((c) => c.original.toLowerCase()));
+        const frequent = first.frequent && kept.has(String(first.frequent.original).toLowerCase()) ? first.frequent : null;
+        return { ...first, marked: proof.marked, corrections: proof.corrections, ...(kind === 'answer' ? { frequent, offer_retell: first.offer_retell && !!frequent } : {}) };
+      } catch {
+        return first; // the second pass is a bonus; keep the first check if it fails
+      }
+    };
+    const [persona, ...checked] = await Promise.all([
       askClaude(env, turnPrompt(body), withHistory(replyTask(b)), SCHEMAS.reply),
-      (async () => {
-        const first = await askClaude(env, reviewPrompt(body), withHistory(turnTask(b)), SCHEMAS[kind], 32000, 'medium');
-        try {
-          const proof = await askClaude(env, reviewPrompt(body), [{ type: 'text', text: proofTask(b, first) }], SCHEMAS.proof);
-          const kept = new Set(proof.corrections.map((c) => c.original.toLowerCase()));
-          const frequent = first.frequent && kept.has(String(first.frequent.original).toLowerCase()) ? first.frequent : null;
-          return { ...first, marked: proof.marked, corrections: proof.corrections, ...(kind === 'answer' ? { frequent, offer_retell: first.offer_retell && !!frequent } : {}) };
-        } catch {
-          return first; // the second pass is a bonus; keep the first check if it fails
-        }
-      })(),
+      ...parts.map(checkPart),
     ]);
+    const review = checked.length === 1 ? checked[0] : mergeParts(checked);
     return json({ ...review, reply: persona.reply }, 200, headers);
   } catch (error) {
     return apiError(error, headers);
