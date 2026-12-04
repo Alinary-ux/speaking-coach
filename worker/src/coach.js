@@ -18,13 +18,16 @@ const CHECK_RULES = `What counts as a mistake:
 - The norm is natural spoken American English at work. Not mistakes: contractions (gonna, I'd), starting with And / So / But, an unfinished thought, a repeated word, filler words.
 - If she corrected herself while speaking ("he go... he goes"), judge only her final version.
 - Speech recognition errors: if a word could be a mishearing of a similar-sounding correct word or phrase (almost / at most, can / can't, a / the at a word boundary, want to / wanna), assume she said the correct one and do not mark it.
-- "original" must be an exact quote from her transcript.
+- Each item in "corrections" is one mistake, small and exact, because the app builds the corrected version from this list:
+  - "original" = an exact, continuous quote from her transcript (you may leave out um/uh), only the wrong words plus just enough neighbouring words to place it. "fixed" = what replaces exactly that quote.
+  - Good: "does I have" -> "do I have"; "with desktop version" -> "with the desktop version". Bad: quoting the whole sentence, or repeating unchanged words on both sides beyond what is needed.
+  - Corrections must not overlap, and every mistake you count must be in this list (nothing found later only in the summary).
 - "why" names the rule in one short simple Russian sentence ("После confused нужен предлог about"), not "так лучше звучит". If you are not sure it is a mistake, do not mark it.
 
 The corrected version must be fully correct:
 - Keep her words and change only what is wrong.
 - After applying your edits, every sentence must be grammatical and natural as a whole: word order, articles and prepositions around the edit included. If a small edit leaves an awkward phrase, replace the whole phrase ("give [-additional wrong permissions-] {+extra permissions by mistake+}").
-- Before answering, read the fully corrected text once more and fix anything still wrong. Each edit in "marked" must have exactly one item in "corrections" and the other way round.`;
+- Before answering, read the fully corrected text once more and fix anything still wrong. "marked" must show exactly the same edits as "corrections", with the same small boundaries.`;
 
 function personaBlock(b) {
   const s = b.scenario || {};
