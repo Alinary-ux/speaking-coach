@@ -65,8 +65,25 @@ export function turnPrompt(b) {
   return `${LEARNER}\n\n${personaBlock(b)}\n\n${PERSONA_RULES}`;
 }
 
+// The coach checks her answer in a separate call from the persona's reply.
+export function reviewPrompt(b) {
+  const p = b.profile || {};
+  return [
+    LEARNER,
+    'You are her precise English coach. You do not take part in the conversation; you only check her latest answer. The conversation is given for context.',
+    `Her current level: ${p.level || 'B1+'}.`,
+    p.top_errors?.length ? `Her frequent mistakes (topic names): ${p.top_errors.join('; ')}.` : 'Her frequent mistakes: none yet.',
+    p.practice_words?.length ? `Phrases she is learning: ${p.practice_words.join('; ')}.` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+function unsureBlock(b) {
+  const u = (Array.isArray(b.unsure) ? b.unsure : []).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 10);
+  return u.length ? `Speech recognition was not sure about these parts, so words in them may be misheard; never count a possible mishearing there as her mistake:\n- ${u.join('\n- ')}\n` : '';
+}
+
 export function coachRules() {
-  return `You are also her coach. For her latest voice answer:
+  return `For her latest voice answer:
 - "marked": her transcript with corrections inline: removed text as [-text-], inserted text as {+text+}. Keep everything else exactly as she said it (drop filler words um/uh). Example: "Because [-admins they-] {+admins+} need {+to+} see the table".
 - "corrections": one item per mistake: original, fixed, a one-sentence "why" in short simple Russian, topic, category, severity, and "sentence" = 0-based index of the sentence in "marked".
 - "sentences": how many sentences her answer has.
@@ -75,7 +92,6 @@ export function coachRules() {
 - "offer_retell": true if a mistake belongs to her frequent mistakes.
 - "frequent": if one of her mistakes in this answer belongs to her frequent mistakes, that one mistake (the most frequent topic): topic (exact name from her frequent list), original, fixed. Otherwise null.
 - "levels": CEFR with half steps (A2, A2+, B1, B1+, B2, B2+, C1) for grammar, vocabulary, fluency, coherence of this answer. Fluency: about 120-150 words per minute with few long pauses is fluent.
-- "reply": your next line in role.
 
 ${CHECK_RULES}
 
@@ -114,6 +130,13 @@ const FREQUENT = {
 };
 
 export const SCHEMAS = {
+  reply: { type: 'object', additionalProperties: false, required: ['reply'], properties: { reply: { type: 'string' } } },
+  proof: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['marked', 'corrections'],
+    properties: { marked: { type: 'string' }, corrections: { type: 'array', items: CORRECTION } },
+  },
   start: { type: 'object', additionalProperties: false, required: ['legend', 'reply'], properties: { legend: { type: 'string' }, reply: { type: 'string' } } },
   hint: {
     type: 'object',
@@ -124,7 +147,7 @@ export const SCHEMAS = {
   answer: {
     type: 'object',
     additionalProperties: false,
-    required: ['marked', 'corrections', 'sentences', 'used_topics', 'used_words', 'offer_retell', 'frequent', 'levels', 'reply'],
+    required: ['marked', 'corrections', 'sentences', 'used_topics', 'used_words', 'offer_retell', 'frequent', 'levels'],
     properties: {
       marked: { type: 'string' },
       corrections: { type: 'array', items: CORRECTION },
@@ -134,13 +157,12 @@ export const SCHEMAS = {
       offer_retell: { type: 'boolean' },
       frequent: { anyOf: [{ type: 'null' }, FREQUENT] },
       levels: LEVELS,
-      reply: { type: 'string' },
     },
   },
   retell: {
     type: 'object',
     additionalProperties: false,
-    required: ['marked', 'corrections', 'sentences', 'used_topics', 'applied', 'total', 'still', 'own_fix', 'reply'],
+    required: ['marked', 'corrections', 'sentences', 'used_topics', 'applied', 'total', 'still', 'own_fix'],
     properties: {
       marked: { type: 'string' },
       corrections: { type: 'array', items: CORRECTION },
@@ -150,7 +172,6 @@ export const SCHEMAS = {
       total: { type: 'integer' },
       still: { type: 'array', items: PAIR },
       own_fix: { type: 'string' },
-      reply: { type: 'string' },
     },
   },
 };
@@ -178,15 +199,56 @@ export function turnTask(b) {
 - "ask": 0-1 counter-question she could ask you back, in Russian, if that fits (e.g. "уточни, какие роли он имеет в виду"); empty array if it does not fit.
 - "start": the beginning of a possible first English sentence (e.g. "The main problem we were solving was..."), not a full answer.`;
     case 'retell':
-      return `Alina retold her previous answer, trying to use your corrections.\n${previousBlock(b.previous)}Her retelling:\n"""${t}"""\n${metrics}\n\n${coachRules()}\n\nRetelling rules:
+      return `Alina retold her previous answer, trying to use your corrections.\n${previousBlock(b.previous)}Her retelling:\n"""${t}"""\n${unsureBlock(b)}${metrics}\n\n${coachRules()}\n\nRetelling rules:
 - Your previous corrected version is the reference. If she said it the way you suggested, it is correct: do not correct your own suggestion again.
 - If you now see that your previous correction itself was wrong or unnatural, accept her version where it matches yours, and put in "own_fix" one short honest Russian sentence: "В прошлый раз я поправил неточно, лучше так: …". Otherwise "own_fix" = "".
 - "total" = how many previous corrections there were; "applied" = how many of them she used correctly; "still" = the previous corrections she did not apply (original = what she said now, fixed = the right form).
-- "corrections" and "marked" cover only real mistakes in the retelling, by the same rules.
-Then "reply" continues the conversation in role.`;
+- "corrections" and "marked" cover only real mistakes in the retelling, by the same rules.`;
     default:
-      return `Her answer:\n"""${t}"""\n${metrics}\n\n${coachRules()}`;
+      return `Her answer:\n"""${t}"""\n${unsureBlock(b)}${metrics}\n\n${coachRules()}`;
   }
+}
+
+// The persona's next line after her answer or retelling.
+export function replyTask(b) {
+  const t = String(b.transcript || '').slice(0, 6000);
+  const what = b.kind === 'retell' ? 'Alina just said her previous thought once more, more correctly' : 'Alina just answered';
+  return `${what}:\n"""${t}"""\nReturn "reply": your next line in role, following the rules for how to talk.`;
+}
+
+// Apply corrections to the transcript, so the second pass can read the corrected text as a whole.
+export function applyCorrections(text, corrections) {
+  let out = String(text || '');
+  for (const c of corrections || []) {
+    const i = out.toLowerCase().indexOf(String(c.original || '').toLowerCase());
+    if (c.original && i >= 0) out = out.slice(0, i) + c.fixed + out.slice(i + c.original.length);
+  }
+  return out;
+}
+
+// Second pass: re-read the corrected version and fix the corrections themselves.
+export function proofTask(b, review) {
+  const t = String(b.transcript || '').slice(0, 6000);
+  const list = (review.corrections || []).map((c) => `- "${c.original}" -> "${c.fixed}" (${c.topic}, ${c.severity}): ${c.why}`).join('\n');
+  const retell = b.kind === 'retell'
+    ? `${previousBlock(b.previous)}This answer is her retelling of it. Where she said it the way the previous correction suggested, it is correct, unless that suggestion was really wrong.\n\n`
+    : '';
+  return `${retell}Her answer (speech-recognition transcript):\n"""${t}"""\n${unsureBlock(b)}
+A first check suggested these corrections:\n${list || '(none)'}\n
+Her answer with these corrections applied:\n"""${applyCorrections(t, review.corrections)}"""
+
+Read the corrected answer as a whole, sentence by sentence, as a careful native American editor. Return the final "corrections" and "marked":
+- Keep the good corrections as they are.
+- Remove a correction that is not a real mistake, or that only changes a possible mishearing.
+- If a correction's "fixed" is itself wrong or leaves the sentence ungrammatical or unnatural (word order, articles, prepositions around it), fix it, widening "original" to the whole phrase if needed.
+- Add a real mistake the first check missed.
+- Do not change anything for style if her version is acceptable.
+
+${CHECK_RULES}
+
+${SEVERITY}
+
+${TOPICS}`;
 }
 
 // ---------- Summary ----------
