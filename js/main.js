@@ -437,8 +437,11 @@ async function flushQueue() {
 async function transcribeAndAnalyze(s, m, blob) {
   let text;
   try {
-    const [t, mt] = await Promise.all([API.transcribe(blob), R.metrics(blob)]);
-    text = t.trim();
+    const lastThem = [...s.messages].reverse().find((x) => x.who === 'them')?.text || '';
+    const ctx = [lastThem, ...D.practiceWords()].join(' ');
+    const [t, mt] = await Promise.all([API.transcribe(blob, ctx), R.metrics(blob)]);
+    text = t.text.trim();
+    m.unsure = t.unsure;
     m.metrics = { ...(mt || { seconds: Math.round(m.dur), pauses: 0, longestPause: 0 }), ...R.textMetrics(text, mt?.seconds || m.dur) };
   } catch (e) {
     if (e.code === 'offline' || e.code === 'network' && !navigator.onLine) return queueAnswer(s, m, blob);
@@ -491,7 +494,7 @@ async function analyzeAnswer(s, m) {
   paintChat();
   try {
     const kind = m.retell ? 'retell' : 'answer';
-    const extra = { transcript: m.text, metrics: m.metrics };
+    const extra = { transcript: m.text, metrics: m.metrics, unsure: m.unsure || [] };
     if (m.retell) {
       // The answer being retold, with our correction, so the retell is checked against it.
       const prev = s.messages.slice(0, s.messages.indexOf(m)).reverse().find((x) => x.who === 'me' && !x.retell && x.status === 'ok');

@@ -23,7 +23,12 @@ async function call(path, body, type = 'application/json') {
   return data;
 }
 
-export const transcribe = async (blob) => (await call('/transcribe', blob, blob.type || 'audio/mp4')).text || '';
+// ctx: the colleague's last line and her practice phrases, a hint for the transcriber.
+// Returns { text, unsure }: unsure = phrases the transcriber was not sure about.
+export const transcribe = async (blob, ctx = '') => {
+  const out = await call('/transcribe' + (ctx ? '?ctx=' + encodeURIComponent(ctx.slice(0, 500)) : ''), blob, blob.type || 'audio/mp4');
+  return { text: out.text || '', unsure: Array.isArray(out.unsure) ? out.unsure : [] };
+};
 export const turn = (body) => call('/turn', body);
 export const summarize = (body) => call('/summary', body);
 export const ping = () => call('/ping', {});
