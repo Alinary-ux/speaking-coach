@@ -207,7 +207,7 @@ function conversation(id) {
   const view = h('div', { class: 'screen' },
     navBar({ title: titleOf(s), back: () => go('/chat/new'), right: h('button', { class: 'text-btn', onclick: () => finishSheet(s) }, 'Завершить') }),
     list, h('div', { class: 'bottom-stack' }, h('div', { class: 'snack-host' }), bottom));
-  const checking = s.messages.some((x) => x.who === 'me' && x.status === 'analyzing');
+  const checking = s.messages.some((x) => x.who === 'me' && x.status === 'analyzing' && !x.replied);
   conv = { s, list, bottom, mode: checking ? 'busy' : 'idle', retell: false, hintUsed: hintUsedSinceLastQuestion(s), timer: null };
   paintChat();
   paintComposer();
@@ -321,7 +321,7 @@ function chatItems(s, readOnly) {
       out.push(message({ side: 'out', meta, children: m.text }));
       if (m.status === 'analyzing') {
         out.push(h('div', { class: 'correction' }, h('div', { class: 'correction-meta' }, 'Как лучше'), skeleton(2)));
-        out.push(h('div', { class: 'msg msg-in msg-skeleton' }, skeleton(2)));
+        if (!m.replied) out.push(h('div', { class: 'msg msg-in msg-skeleton' }, skeleton(2)));
       } else if (m.status === 'failed' && !readOnly) {
         out.push(h('div', { class: 'chat-actions' }, button('Повторить', { kind: 'secondary', cls: 'btn-small', ic: 'retry', onClick: () => analyzeAnswer(s, m) })));
       } else if (m.status === 'ok') {
@@ -515,13 +515,34 @@ async function analyzeAnswer(s, m) {
     }
     const body = await turnBody(s, kind, extra);
     body.history = body.history.filter((x) => x.text !== m.text);
+    // The colleague's reply comes quickly on its own; the check runs as a server job
+    // and fills «Как лучше» when it is ready.
     const id = m.id + '-' + Date.now().toString(36);
-    await API.startJob(id, body);
+    const reply = askReply(s, m, body);
+    await API.startJob(id, { ...body, only: 'review' });
     m.job = id; D.save();
-    await finishAnswer(s, m, await API.waitJob(id));
+    const review = await API.waitJob(id);
+    await reply;
+    await finishAnswer(s, m, review);
   } catch (e) {
     answerFailed(s, m, e);
   }
+}
+
+// The colleague's next line, shown as soon as it arrives.
+async function askReply(s, m, body) {
+  if (m.replied) return;
+  try {
+    if (!body) {
+      body = await turnBody(s, m.retell ? 'retell' : 'answer', { transcript: m.text, metrics: m.metrics, unsure: m.unsure || [] });
+      body.history = body.history.filter((x) => x.text !== m.text);
+    }
+    const out = await API.turn({ ...body, only: 'reply' });
+    if (m.replied || !out.reply) return;
+    m.replied = true;
+    D.addMessage(s, { who: 'them', text: out.reply });
+    if (conv?.s === s) { conv.hintUsed = false; conv.mode = 'idle'; paintComposer(); paintChat(); say(out.reply); }
+  } catch { /* finishAnswer asks again if the reply never came */ }
 }
 
 // The check was sent earlier (maybe before the app was closed): pick up its result.
@@ -564,9 +585,13 @@ async function finishAnswer(s, m, out) {
       if (note) { s.retellOffered = true; D.addMessage(s, { who: 'coach', text: note }); }
     }
     m.job = null;
-    D.addMessage(s, { who: 'them', text: out.reply });
     D.save();
-    if (conv?.s === s) { conv.hintUsed = false; conv.mode = 'idle'; paintComposer(); paintChat(); say(out.reply); }
+    if (conv?.s === s) paintChat();
+    if (!m.replied) {
+      if (out.reply) { m.replied = true; D.addMessage(s, { who: 'them', text: out.reply }); if (conv?.s === s) { conv.hintUsed = false; say(out.reply); } }
+      else await askReply(s, m);
+    }
+    if (conv?.s === s) { conv.mode = 'idle'; paintComposer(); paintChat(); }
   }
 }
 
