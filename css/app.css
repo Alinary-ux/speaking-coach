@@ -144,6 +144,8 @@ h1, h2, h3, p { margin: 0; }
 .example { display: flex; gap: var(--space-200); }
 .example-body { display: flex; flex-direction: column; gap: var(--space-100); }
 .example-note { font: var(--type-compact-s); color: var(--content-neutral-secondary); }
+.example-tap { cursor: pointer; }
+.example-full { display: block; background: var(--layer-floor-0); border-radius: var(--radius-400); padding: var(--space-250, 10px) var(--space-300); }
 .topic-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-200); }
 .topic-title { font: var(--type-ui-header-xs); font-weight: var(--font-weight-accent); }
 .board .examples { display: flex; flex-direction: column; gap: var(--space-300); margin-top: var(--space-100); }
