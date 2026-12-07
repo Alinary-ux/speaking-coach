@@ -293,6 +293,25 @@ function forServer(d) {
   return out;
 }
 
+// ---------- Export: one JSON file with everything, plus ready-made statistics ----------
+// For reading by Claude or a person: raw conversations and words, and the same numbers the app shows.
+export function exportData() {
+  const iso = (t) => (t ? new Date(t).toISOString() : null);
+  const sessions = db.sessions.filter((s) => s.status !== 'discarded').sort((a, b) => a.start - b.start);
+  const stats = {
+    level: levels(),
+    weeklyScores: weeklyScores(),
+    topTopics: topTopics(5),
+    errors: patterns().sort(SORTS.priority.fn).map(({ cases, ...p }) => ({
+      ...p, last: iso(p.last),
+      examples: cases.slice(0, 5).map((c) => ({ said: c.original, better: c.fixed, why: c.why || '', severity: c.severity, at: iso(c.at), conversation: c.title })),
+    })),
+    conversations: sessions.map((s) => ({ id: s.id, title: s.scenario?.title || s.scenario?.ru || '', start: iso(s.start), end: iso(s.end), status: s.status, score: score(s), speech: speechStats(s), levels: s.summary?.levels || null })),
+    words: { total: db.words.length, new: db.words.filter((w) => w.status === 'new').length, inMemoria: db.words.filter((w) => w.status === 'memoria').length },
+  };
+  return { app: 'Speaking Coach', exportedAt: new Date().toISOString(), stats, data: forServer(db) };
+}
+
 // Merge two copies: union of conversations and words, deletions win, newer profile wins.
 function merge(a, b) {
   if (!b) return a;

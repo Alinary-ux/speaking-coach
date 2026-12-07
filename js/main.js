@@ -924,7 +924,8 @@ function profileScreen() {
     group('Приложение', h('section', { class: 'board list' },
       cell({ title: 'Тема', value: THEMES[currentTheme()], onClick: themeSheet }),
       cell({ title: 'Сервер', value: D.server.ready ? 'Подключён' : 'Не настроен', onClick: () => go('/settings') }),
-      dataCell())));
+      dataCell(),
+      cell({ title: 'Экспорт', sub: 'Вся статистика одним файлом', onClick: exportFile }))));
   return screen({ nav: navBar({ title: 'Профиль' }), body, tab: 'profile' });
 }
 
@@ -941,6 +942,19 @@ function dataCell() {
     if (now === 'ok') toast('Данные сохранены'); else snackbar(now === 'offline' ? 'Нет интернета' : 'Сервер не ответил, попробую позже', { ic: 'wifi-off' });
   } });
   return c;
+}
+
+// «Экспорт»: share sheet on the phone (save to Files, send to Claude), plain download elsewhere.
+async function exportFile() {
+  const name = `speaking-coach-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([JSON.stringify(D.exportData(), null, 2)], name, { type: 'application/json' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = h('a', { href: URL.createObjectURL(file), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast('Файл сохранён');
 }
 
 // Light / dark / follow the phone. Kept outside the main data so index.html can apply it before first paint.
