@@ -1,13 +1,13 @@
 // English Speaking Coach: screens from Figma "Экраны MVP 3 · тихий стиль".
 // Screen numbers in comments match "4 Дизайн/Макеты-v3-для-разработки.md".
-import * as D from './data.js?v=202612041553';
-import * as API from './api.js?v=202612041553';
-import * as R from './recorder.js?v=202612041553';
-import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel, pickSetting } from './scenarios.js?v=202612041553';
+import * as D from './data.js?v=202612071334';
+import * as API from './api.js?v=202612071334';
+import * as R from './recorder.js?v=202612071334';
+import { SCENARIOS, MATERIAL_SCENARIO, PERSONAS, meetingScenario, surprise, personaLabel, pickSetting } from './scenarios.js?v=202612071334';
 import {
-  h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, placeCorrections, snippet, fixedSentence, wordDiff, message, correctionCard, example,
+  h, icon, navBar, tabBar, board, group, cell, button, badge, marked, plain, sentenceOf, focusOn, placeCorrections, isMistake, snippet, fixedSentence, wordDiff, message, correctionCard, example,
   chips, segmented, progress, toggle, skeleton, spinner, empty, lineChart, sheet, snackbar, hideSnackbar, toast, day, time, dur, plural,
-} from './ui.js?v=202612041553';
+} from './ui.js?v=202612071334';
 
 const app = document.getElementById('app');
 const go = (path) => { if (location.hash !== '#' + path) location.hash = path; else render(); };
@@ -255,7 +255,7 @@ async function materialPayload(s) {
 
 function historyFor(s) {
   return s.messages.filter((m) => ['legend', 'them', 'me', 'hint', 'coach'].includes(m.who) && (m.text || m.marked))
-    .map((m) => ({ who: m.who, text: m.who === 'me' ? m.text : m.text }));
+    .map((m) => ({ who: m.who, text: m.who === 'me' ? m.meant || m.text : m.text }));
 }
 
 async function turnBody(s, kind, extra = {}) {
@@ -321,21 +321,23 @@ function chatItems(s, readOnly) {
       out.push(message({ side: 'out', meta, children: m.text }));
       if (m.status === 'analyzing') {
         out.push(h('div', { class: 'correction' }, h('div', { class: 'correction-meta' }, 'Как лучше'), skeleton(2)));
-        if (!m.replied) out.push(h('div', { class: 'msg msg-in msg-skeleton' }, skeleton(2)));
+        if (!m.replied && !m.retell) out.push(h('div', { class: 'msg msg-in msg-skeleton' }, skeleton(2)));
       } else if (m.status === 'failed' && !readOnly) {
         out.push(h('div', { class: 'chat-actions' }, button('Повторить', { kind: 'secondary', cls: 'btn-small', ic: 'retry', onClick: () => analyzeAnswer(s, m) })));
       } else if (m.status === 'ok') {
         // «Как лучше» is built from the same list of corrections the summary uses.
-        const placed = placeCorrections(m.text, m.corrections);
+        const placed = placeCorrections(m.text, [...(m.corrections || []), ...(m.cleanups || [])]);
         const shown = placed.spots.length ? placed.marked : null;
         const notes = [];
+        if (placed.spots.some((x) => !isMistake(x.c))) notes.push('Серым: оговорки и слова, которые я мог не расслышать. Это не ошибки');
         if (m.used_words?.length) notes.push('🎯 ' + m.used_words.join(', '));
         if (shown) out.push(correctionCard(shown, notes.length ? h('div', { class: 'correction-note' }, notes.join(' · ')) : null));
         else out.push(h('div', { class: 'correction' }, h('div', { class: 'correction-meta' }, 'Как лучше'), h('div', { class: 'msg-text' }, 'Всё правильно'), notes.length ? h('div', { class: 'correction-note' }, notes.join(' · ')) : null));
-        if (!readOnly && m === lastMe && shown && !m.retell && conv?.mode === 'idle') {
+        if (!readOnly && m === lastMe && (m.corrections || []).length && !m.retell && conv?.mode === 'idle') {
           out.push(h('div', { class: 'chat-actions' }, button('Скажу ещё раз', { kind: 'secondary', cls: 'btn-small', onClick: () => { conv.retell = true; paintComposer(); toggleRecord(); } })));
         }
       }
+      if (m.status !== 'analyzing' && replying.has(m.id)) out.push(h('div', { class: 'msg msg-in msg-skeleton' }, skeleton(2)));
     }
   }
   return out;
@@ -482,7 +484,7 @@ const ex = (c) => (c.text ? { text: snippet(c.text, c), full: fixedSentence(c.te
 function frequentNote(s, out) {
   if (s.retellOffered) return '';
   const c = out.frequent?.original ? out.frequent
-    : out.offer_retell ? (out.corrections || []).find((x) => D.severityOf(x) !== 'minor') || (out.corrections || [])[0] : null;
+    : out.offer_retell ? (out.corrections || []).filter(isMistake).find((x) => D.severityOf(x) !== 'minor') || (out.corrections || []).filter(isMistake)[0] : null;
   if (!c) return '';
   return `Снова ${String(c.topic || 'частая ошибка').replace(/^./, (x) => x.toLowerCase())}: ${fixMark(c)}. Можешь сказать эту мысль ещё раз с правками, или просто отвечай ${s.scenario.persona}.`;
 }
@@ -492,12 +494,13 @@ function retellNote(s, m, out) {
   const idx = s.messages.indexOf(m);
   const prev = s.messages.slice(0, idx).reverse().find((x) => x.who === 'me' && !x.retell && x.status === 'ok');
   const total = out.total ?? (prev?.corrections || []).filter(D.visible).length;
-  const still = out.still && Array.isArray(out.still) ? out.still : (out.corrections || []).filter(D.visible);
+  const still = out.still && Array.isArray(out.still) ? out.still : (out.corrections || []).filter(isMistake).filter(D.visible);
   const applied = out.applied ?? Math.max(0, total - still.length);
   const lines = [];
   if (!still.length) lines.push('Все правки учла');
   else lines.push((total ? `Учла ${Math.min(applied, total)} из ${total}. ` : '') + 'Осталось: ' + still.slice(0, 3).map(fixMark).join(', '));
   if (out.own_fix) lines.push(out.own_fix);
+  lines.push(`Теперь можешь ответить ${s.scenario.persona} на его вопрос.`);
   return lines.join('\n');
 }
 
@@ -515,34 +518,35 @@ async function analyzeAnswer(s, m) {
     }
     const body = await turnBody(s, kind, extra);
     body.history = body.history.filter((x) => x.text !== m.text);
-    // The colleague's reply comes quickly on its own; the check runs as a server job
-    // and fills «Как лучше» when it is ready.
+    // «Как лучше» first, then the colleague. The check runs as a server job, so it survives leaving the app.
+    // If it takes too long, the colleague answers anyway and «Как лучше» fills in above.
     const id = m.id + '-' + Date.now().toString(36);
-    const reply = askReply(s, m, body);
     await API.startJob(id, { ...body, only: 'review' });
     m.job = id; D.save();
-    const review = await API.waitJob(id);
-    await reply;
-    await finishAnswer(s, m, review);
+    const late = m.retell ? null : setTimeout(() => askReply(s, m), REPLY_WAIT);
+    try { await finishAnswer(s, m, await API.waitJob(id)); } finally { clearTimeout(late); }
   } catch (e) {
     answerFailed(s, m, e);
   }
 }
+const REPLY_WAIT = 40000;
 
 // The colleague's next line, shown as soon as it arrives.
-async function askReply(s, m, body) {
-  if (m.replied) return;
+const replying = new Set();
+async function askReply(s, m) {
+  if (m.replied || m.retell || replying.has(m.id)) return;
+  replying.add(m.id);
+  if (conv?.s === s) paintChat();
   try {
-    if (!body) {
-      body = await turnBody(s, m.retell ? 'retell' : 'answer', { transcript: m.text, metrics: m.metrics, unsure: m.unsure || [] });
-      body.history = body.history.filter((x) => x.text !== m.text);
-    }
+    const body = await turnBody(s, 'answer', { transcript: m.meant || m.text, metrics: m.metrics, unsure: m.unsure || [] });
+    body.history = body.history.filter((x) => x.text !== (m.meant || m.text));
     const out = await API.turn({ ...body, only: 'reply' });
     if (m.replied || !out.reply) return;
     m.replied = true;
     D.addMessage(s, { who: 'them', text: out.reply });
     if (conv?.s === s) { conv.hintUsed = false; conv.mode = 'idle'; paintComposer(); paintChat(); say(out.reply); }
   } catch { /* finishAnswer asks again if the reply never came */ }
+  finally { replying.delete(m.id); if (conv?.s === s) paintChat(); }
 }
 
 // The check was sent earlier (maybe before the app was closed): pick up its result.
@@ -566,6 +570,7 @@ function answerFailed(s, m, e) {
   if (m.status !== 'analyzing') return;
   m.status = 'failed'; D.save();
   if (conv?.s === s) { conv.mode = 'idle'; paintComposer(); paintChat(); }
+  askReply(s, m);
   if (e.code === 'offline') return offlineSnack();
   snackbar('Не получилось разобрать ответ. ' + API.errorText(e), { action: 'Повторить', onAction: () => analyzeAnswer(s, m) });
 }
@@ -573,8 +578,11 @@ function answerFailed(s, m, e) {
 async function finishAnswer(s, m, out) {
   if (m.status !== 'analyzing') return;
   {
+    const all = out.corrections || [];
+    const cleanups = all.filter((c) => !isMistake(c));
     Object.assign(m, {
-      status: 'ok', marked: out.marked || m.text, corrections: out.corrections || [], sentences: out.sentences || 1,
+      status: 'ok', marked: out.marked || m.text, corrections: all.filter(isMistake), cleanups, sentences: out.sentences || 1,
+      meant: cleanups.length ? placeCorrections(m.text, cleanups).fixed : null,
       used_topics: out.used_topics || [], used_words: out.used_words || [], levels: out.levels || null, offer_retell: !!out.offer_retell,
     });
     if (m.retell) {
@@ -587,9 +595,11 @@ async function finishAnswer(s, m, out) {
     m.job = null;
     D.save();
     if (conv?.s === s) paintChat();
-    if (!m.replied) {
+    if (!m.replied && !m.retell) {
       if (out.reply) { m.replied = true; D.addMessage(s, { who: 'them', text: out.reply }); if (conv?.s === s) { conv.hintUsed = false; say(out.reply); } }
-      else await askReply(s, m);
+      else {
+        await askReply(s, m);
+      }
     }
     if (conv?.s === s) { conv.mode = 'idle'; paintComposer(); paintChat(); }
   }
@@ -715,7 +725,7 @@ function summaryBlocks(s, past) {
   if (past && (s.materialId || s.materialText)) blocks.push(materialCard(s.materialId ? { kind: s.materialKind, id: s.materialId } : { kind: 'text', text: s.materialText, label: s.mode === 'meeting' ? 'Встреча' : '' }));
 
   // Grammar by topic
-  const all = D.answers(s).flatMap((m) => (m.corrections || []).map((c) => ({ ...c, severity: D.severityOf(c), marked: m.marked, text: m.text, all: m.corrections })));
+  const all = D.answers(s).flatMap((m) => (m.corrections || []).map((c) => ({ ...c, severity: D.severityOf(c), marked: m.marked, text: m.text, all: [...(m.corrections || []), ...(m.cleanups || [])] })));
   const shown = all.filter(D.visible);
   const minor = all.filter((c) => !D.visible(c));
   const byTopic = new Map();

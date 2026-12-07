@@ -146,7 +146,7 @@ export function patterns() {
         p.category = c.category || p.category;
         const sev = severityOf(c);
         if (SEV_RANK[sev] > SEV_RANK[p.worst]) p.worst = sev;
-        p.cases.push({ ...c, severity: sev, at: m.at, sessionId: s.id, marked: m.marked, text: m.text, all: m.corrections, title: s.scenario.title || s.scenario.ru });
+        p.cases.push({ ...c, severity: sev, at: m.at, sessionId: s.id, marked: m.marked, text: m.text, all: [...(m.corrections || []), ...(m.cleanups || [])], title: s.scenario.title || s.scenario.ru });
       }
     }
   }

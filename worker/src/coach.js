@@ -22,11 +22,19 @@ Natural vs. wrong wording (for vocabulary and phrasing):
 const CHECK_RULES = `What counts as a mistake:
 - The norm is natural spoken American English at work. Not mistakes: contractions (gonna, I'd), starting with And / So / But, an unfinished thought, a repeated word, filler words.
 - If she corrected herself while speaking ("he go... he goes"), judge only her final version.
-- Speech recognition errors: if a word could be a mishearing of a similar-sounding correct word or phrase (almost / at most, can / can't, a / the at a word boundary, want to / wanna), assume she said the correct one and do not mark it.
-- Each item in "corrections" is one mistake, small and exact, because the app builds the corrected version from this list:
+- Speech recognition errors: if a word could be a mishearing of a similar-sounding correct word or phrase (almost / at most, can / can't, a / the at a word boundary, want to / wanna, feelings / fields when she talks about API fields), assume she said the correct one: it is not her mistake.
+
+The app builds the corrected version ("Как лучше") from "corrections", and she reads it aloud, so it must be clean, correct speech. Each item has a "kind":
+- "mistake": a real mistake by the rules here. Only these count against her.
+- "cleanup": a false start, an abandoned unfinished phrase, a self-correction or a stutter-repeat. "original" = the abandoned words (plus the start of her final version if needed to place it), "fixed" = only her final version, or "" to drop the abandoned phrase. Examples: "don't, doesn't read" -> "doesn't read"; "Do you need just what do you mean by" -> "" (she restarted with "One more question."); "the the screen" -> "the screen". Not counted, shown in gray.
+- "heard": a probable mishearing. "original" = the transcribed word(s), "fixed" = what she most likely said, judged from the conversation ("all feelings" -> "all fields"). Not counted, shown in gray.
+For "cleanup" and "heard" set severity "minor", topic "" and category "grammar"; "why" = "Оговорка" or "Возможно, не расслышал".
+After cleanups and mishearings, still check what is left for real mistakes, including in questions: word order, "just" used for "only", vague "them / it", missing "the".
+- Each item in "corrections" is small and exact:
   - "original" = an exact, continuous quote from her transcript (you may leave out um/uh), only the wrong words plus just enough neighbouring words to place it. "fixed" = what replaces exactly that quote.
   - Good: "does I have" -> "do I have"; "with desktop version" -> "with the desktop version". Bad: quoting the whole sentence, or repeating unchanged words on both sides beyond what is needed.
   - Corrections must not overlap, and every mistake you count must be in this list (nothing found later only in the summary).
+  - A question or sentence that is garbled as a whole is rewritten as one "mistake" in the simplest natural form of what she meant: "is it the fields or just them that we show on the user screen" -> "all the fields, or only the ones we show on the screen".
 - "why" names the rule in one short simple Russian sentence ("После confused нужен предлог about"), not "так лучше звучит". If you are not sure it is a mistake, do not mark it.
 
 The corrected version must be fully correct:
@@ -94,17 +102,17 @@ export function reviewPrompt(b) {
 
 function unsureBlock(b) {
   const u = (Array.isArray(b.unsure) ? b.unsure : []).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 10);
-  return u.length ? `Speech recognition was not sure about these parts, so words in them may be misheard; never count a possible mishearing there as her mistake:\n- ${u.join('\n- ')}\n` : '';
+  return u.length ? `Speech recognition was not sure about these parts, so words in them may be misheard; a possible mishearing there is kind "heard", never her mistake:\n- ${u.join('\n- ')}\n` : '';
 }
 
 export function coachRules() {
   return `For her latest voice answer:
-- "marked": her transcript with corrections inline: removed text as [-text-], inserted text as {+text+}. Keep everything else exactly as she said it (drop filler words um/uh). Example: "Because [-admins they-] {+admins+} need {+to+} see the table".
-- "corrections": one item per mistake: original, fixed, a one-sentence "why" in short simple Russian, topic, category, severity, and "sentence" = 0-based index of the sentence in "marked".
+- "marked": her transcript with all corrections inline (mistakes, cleanups, mishearings): removed text as [-text-], inserted text as {+text+}. Keep everything else exactly as she said it (drop filler words um/uh). Example: "Because [-admins they-] {+admins+} need {+to+} see the table".
+- "corrections": one item per mistake, cleanup or mishearing: kind, original, fixed, a one-sentence "why" in short simple Russian, topic, category, severity, and "sentence" = 0-based index of the sentence in "marked".
 - "sentences": how many sentences her answer has.
 - "used_topics": grammar topics (same names) she used in this answer, with or without mistakes, e.g. she used articles, past tenses and prepositions.
 - "used_words": phrases from the learning list that she used correctly.
-- "offer_retell": true if a mistake belongs to her frequent mistakes.
+- "offer_retell": true if a mistake (kind "mistake") belongs to her frequent mistakes.
 - "frequent": if one of her mistakes in this answer belongs to her frequent mistakes, that one mistake (the most frequent topic): topic (exact name from her frequent list), original, fixed. Otherwise null.
 - "levels": CEFR with half steps (A2, A2+, B1, B1+, B2, B2+, C1) for grammar, vocabulary, fluency, coherence of this answer. Fluency: about 120-150 words per minute with few long pauses is fluent.
 
@@ -118,8 +126,9 @@ ${TOPICS}`;
 const CORRECTION = {
   type: 'object',
   additionalProperties: false,
-  required: ['original', 'fixed', 'why', 'topic', 'category', 'severity', 'sentence'],
+  required: ['kind', 'original', 'fixed', 'why', 'topic', 'category', 'severity', 'sentence'],
   properties: {
+    kind: { type: 'string', enum: ['mistake', 'cleanup', 'heard'] },
     original: { type: 'string' },
     fixed: { type: 'string' },
     why: { type: 'string' },
@@ -220,7 +229,7 @@ export function turnTask(b) {
 - Your previous corrected version is the reference. If she said it the way you suggested, it is correct: do not correct your own suggestion again.
 - If you now see that your previous correction itself was wrong or unnatural, accept her version where it matches yours, and put in "own_fix" one short honest Russian sentence: "В прошлый раз я поправил неточно, лучше так: …". Otherwise "own_fix" = "".
 - "total" = how many previous corrections there were; "applied" = how many of them she used correctly; "still" = the previous corrections she did not apply (original = what she said now, fixed = the right form).
-- "corrections" and "marked" cover only real mistakes in the retelling, by the same rules.`;
+- "corrections" and "marked" cover the retelling by the same rules (mistakes, cleanups, mishearings); "still" lists only real mistakes.`;
     default:
       return b.part
         ? `Her whole answer, for context only:\n"""${String(b.part.full).slice(0, 6000)}"""\n\nCheck only part ${b.part.index + 1} of ${b.part.count} of it:\n"""${t}"""\n${unsureBlock(b)}${metrics}\n\n${coachRules()}\n\nAll fields refer to this part only; "original" quotes must come from this part.`
@@ -248,7 +257,7 @@ export function applyCorrections(text, corrections) {
 // Second pass: re-read the corrected version and fix the corrections themselves.
 export function proofTask(b, review) {
   const t = String(b.transcript || '').slice(0, 6000);
-  const list = (review.corrections || []).map((c) => `- "${c.original}" -> "${c.fixed}" (${c.topic}, ${c.severity}): ${c.why}`).join('\n');
+  const list = (review.corrections || []).map((c) => `- [${c.kind || 'mistake'}] "${c.original}" -> "${c.fixed}" (${c.topic}, ${c.severity}): ${c.why}`).join('\n');
   const retell = b.kind === 'retell'
     ? `${previousBlock(b.previous)}This answer is her retelling of it. Where she said it the way the previous correction suggested, it is correct, unless that suggestion was really wrong.\n\n`
     : '';
@@ -258,7 +267,8 @@ Her answer with these corrections applied:\n"""${applyCorrections(t, review.corr
 
 Read the corrected answer as a whole, sentence by sentence, as a careful native American editor. Return the final "corrections" and "marked":
 - Keep the good corrections as they are.
-- Remove a correction that is not a real mistake, or that only changes a possible mishearing.
+- A correction of kind "mistake" that is not a real mistake: remove it, or turn it into "heard" if it only changes a possible mishearing.
+- Make sure the corrected answer has no false starts, self-corrections or misheard words left: add "cleanup" / "heard" items for them.
 - If a correction's "fixed" is itself wrong or leaves the sentence ungrammatical or unnatural (word order, articles, prepositions around it), fix it, widening "original" to the whole phrase if needed.
 - Add a real mistake the first check missed.
 - Do not change anything for style if her version is acceptable.

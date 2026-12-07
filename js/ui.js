@@ -54,18 +54,18 @@ export const pimple = (sev) => h('span', { class: `pimple pimple-${sev}`, 'aria-
 // "[-removed-]{+inserted+}" markup → strikethrough and bold green.
 export function marked(text) {
   const frag = h('span', { class: 'marked' });
-  const re = /\[-(.*?)-\]|\{\+(.*?)\+\}/g;
+  const re = /\[-(.*?)-\]|\{\+(.*?)\+\}|\{=(.*?)=\}/g;
   let i = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > i) frag.append(text.slice(i, m.index));
-    frag.append(m[1] != null ? h('del', null, m[1]) : h('ins', null, m[2]));
+    frag.append(m[1] != null ? h('del', null, m[1]) : m[2] != null ? h('ins', null, m[2]) : h('ins', { class: 'soft' }, m[3]));
     i = re.lastIndex;
   }
   if (i < text.length) frag.append(text.slice(i));
   return frag;
 }
-export const plain = (text) => String(text || '').replace(/\[-(.*?)-\]/g, '').replace(/\{\+(.*?)\+\}/g, '$1').replace(/\s{2,}/g, ' ').trim();
-export const original = (text) => String(text || '').replace(/\{\+(.*?)\+\}/g, '').replace(/\[-(.*?)-\]/g, '$1').replace(/\s{2,}/g, ' ').trim();
+export const plain = (text) => String(text || '').replace(/\[-(.*?)-\]/g, '').replace(/\{[+=](.*?)[+=]\}/g, '$1').replace(/\s{2,}/g, ' ').trim();
+export const original = (text) => String(text || '').replace(/\{[+=](.*?)[+=]\}/g, '').replace(/\[-(.*?)-\]/g, '$1').replace(/\s{2,}/g, ' ').trim();
 // One correction shown inside its sentence: "If I [-will have-] {+have+} time…"
 export function focusOn(markedText, c) {
   const sent = original(sentenceOf(markedText, c.sentence));
@@ -118,29 +118,57 @@ export function wordDiff(a, b) {
 const startsSentence = (t, at) => at === 0 || /[.!?]\s+$/.test(t.slice(0, at));
 const capFix = (t, at, fixed) => (startsSentence(t, at) ? String(fixed).replace(/^[a-z]/, (x) => x.toUpperCase()) : fixed);
 
+export const isMistake = (c) => !c.kind || c.kind === 'mistake';
+
+// Find a quote in the text, ignoring case and punctuation (the model may quote "just, what" as "just what").
+// Returns [start, end] in the text, or null.
+function norm(t) {
+  const map = []; let out = '';
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i].toLowerCase();
+    if (/[a-z0-9'’]/.test(ch)) { out += ch === '’' ? "'" : ch; map.push(i); }
+    else if (out && out[out.length - 1] !== ' ') { out += ' '; map.push(i); }
+  }
+  return { out, map };
+}
+export function findQuote(text, quote, from = 0, taken = []) {
+  const T = norm(text), q = norm(quote).out.trim();
+  if (!q) return null;
+  let k = T.map.findIndex((i) => i >= from); if (k < 0) return null;
+  while ((k = T.out.indexOf(q, k)) >= 0) {
+    const okStart = k === 0 || T.out[k - 1] === ' ', okEnd = k + q.length >= T.out.length || T.out[k + q.length] === ' ';
+    const at = T.map[k], end = T.map[k + q.length - 1] + 1;
+    if (okStart && okEnd && !taken.some((s) => at < s.end && end > s.at)) return [at, end];
+    k++;
+  }
+  return null;
+}
+
 // Place each correction in the answer. Returns the marked text, the corrected text
 // and where each correction landed (corrections that overlap an earlier one are not placed).
 export function placeCorrections(text, cs = []) {
-  const t = stripFillers(text), low = t.toLowerCase();
+  const t = stripFillers(text);
   const spots = [];
   (cs || []).forEach((c, k) => {
     const orig = stripFillers(c.original);
     if (!orig) return;
-    let from = 0, at;
-    while ((at = low.indexOf(orig.toLowerCase(), from)) >= 0) {
-      if (!spots.some((s) => at < s.end && at + orig.length > s.at)) break;
-      from = at + 1;
-    }
-    if (at >= 0) spots.push({ k, at, end: at + orig.length, c, fix: capFix(t, at, c.fixed) });
+    const found = findQuote(t, orig, 0, spots);
+    if (!found) return;
+    // A dropped phrase takes its own trailing punctuation with it.
+    if (!String(c.fixed || '').trim()) while (/[.,!?;:]/.test(t[found[1]] || '')) found[1]++;
+    spots.push({ k, at: found[0], end: found[1], c, fix: capFix(t, found[0], c.fixed) });
   });
   spots.sort((a, b) => a.at - b.at);
   let marked = '', fixed = '', pos = 0;
   for (const sp of spots) {
-    marked += t.slice(pos, sp.at) + wordDiff(t.slice(sp.at, sp.end), sp.fix);
+    const diff = wordDiff(t.slice(sp.at, sp.end), sp.fix);
+    // Cleanups (false starts) and possible mishearings are not mistakes: shown in gray.
+    marked += t.slice(pos, sp.at) + (isMistake(sp.c) ? diff : diff.replace(/\{\+(.*?)\+\}/g, '{=$1=}'));
     fixed += t.slice(pos, sp.at) + sp.fix;
     pos = sp.end;
   }
   marked += t.slice(pos); fixed += t.slice(pos);
+  fixed = fixed.replace(/\s{2,}/g, ' ').replace(/\s+([,.?!])/g, '$1').replace(/([.?!])[.,]+/g, '$1').trim();
   return { text: t, marked, fixed, spots };
 }
 

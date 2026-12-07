@@ -80,8 +80,8 @@ function json(body, status, headers) {
 // Speech to text with Whisper large-v3-turbo on Groq. The app sends the raw recording.
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const UNSURE_LOGPROB = -0.5;
-const REVIEW_EFFORT = 'low';
-const PART_WORDS = 45; // a part is about 3 spoken sentences
+const REVIEW_EFFORT = 'medium';
+const PART_WORDS = 80; // a part is about 5 spoken sentences, so a question and its restarts stay together
 
 // Split a long transcript into parts of whole sentences.
 function splitParts(text) {
@@ -223,17 +223,16 @@ export async function turn(body, env, headers) {
   const withHistory = (task) => [...content, { type: 'text', text: (hist ? `Conversation so far:\n${hist}\n\n` : '') + task }];
   try {
     if (kind === 'start' || kind === 'hint') return json(await askClaude(env, turnPrompt(body), withHistory(turnTask({ ...body, kind })), SCHEMAS[kind]), 200, headers);
-    // The colleague's reply and the coach's check run in parallel. A long answer is checked in parts at the same time,
-    // so it takes about as long as a short one. Each part is checked, then its corrected version is re-read.
+    // A long answer is checked in parts at the same time, so it takes about as long as a short one.
+    // Each part is checked, then its corrected version is always re-read.
     const b = { ...body, kind };
     const parts = kind === 'answer' ? splitParts(b.transcript) : [String(b.transcript)];
     const checkPart = async (text, i) => {
       const pb = { ...b, transcript: text, part: parts.length > 1 ? { index: i, count: parts.length, full: b.transcript } : null };
       const first = await askClaude(env, reviewPrompt(body), withHistory(turnTask(pb)), SCHEMAS[kind], 32000, REVIEW_EFFORT);
-      if (!(first.corrections || []).length) return first; // nothing to re-read
       try {
         const proof = await askClaude(env, reviewPrompt(body), [{ type: 'text', text: proofTask(pb, first) }], SCHEMAS.proof);
-        const kept = new Set(proof.corrections.map((c) => c.original.toLowerCase()));
+        const kept = new Set(proof.corrections.filter((c) => c.kind === 'mistake').map((c) => c.original.toLowerCase()));
         const frequent = first.frequent && kept.has(String(first.frequent.original).toLowerCase()) ? first.frequent : null;
         return { ...first, marked: proof.marked, corrections: proof.corrections, ...(kind === 'answer' ? { frequent, offer_retell: first.offer_retell && !!frequent } : {}) };
       } catch {
